@@ -1,126 +1,135 @@
-# Lighting and backgrounds
+# Lighting and backdrops
 
-The goal: **drop in a model and get studio product lighting without touching anything.** This
-page explains how the 3D layer is lit and framed, why the approach is stable for any model,
-and how the Ground layer makes the product-showcase backgrounds that sit behind it.
+The goal: **drop in a model and get a studio product shot without touching anything.** This page
+explains how the scene is rendered, lit and framed, and what the products stand in front of.
 
-Code: `apps/studio/src/scene/studio/` (lighting, shadows, framing) and
-`apps/studio/src/design/` (ground designs).
+Code: `xds/blender/` (the renderer, `worker.py`, and its plain-Python parts, `looks.py` and
+`framing.py`), `xds/scene.py` (what a slide's scene is, and its cache key) and `xds/render3d.py`
+(the Blender processes).
 
 ---
 
-## 1. Lighting
+## 1. The renderer
 
-### 1.1 Why the old rigs were unpredictable
+Blender renders the scene: the products and the backdrop, with their light and shadows. The
+browser never draws 3D; it draws the 2D layers and the type over the rendered image. So there are
+two rasterizers with one job each, and the boundary between them is one image per slide:
 
-The v1 rigs were lists of point, area and sun lights at fixed positions, plus ambient,
-hemisphere and exposure knobs on top. That fails in four ways:
-
-- **Scale.** Point and area lights fall off with distance squared. The same rig lights a 5 cm
-  ring and a 2 m chair differently: one blows out and the other goes dark.
-- **Stacking.** Ambient, hemisphere and several direct lights add up with no shared energy
-  budget, so most combinations of six sliders are wrong.
-- **Shadows.** Every shadow-casting light adds its own hard shadow, which gives multiple
-  crossing shadows.
-- **Tone mapping.** ACES and AgX shift hues and crush highlights. A product's real colors
-  matter more than a filmic look.
-
-### 1.2 The approach: a virtual photo studio
-
-The rig is **image-based lighting from a procedural studio environment**, the same technique
-product renderers like KeyShot use with studio HDRIs. All parts are standard drei components:
-
-| Part | Implementation | Why |
+| | Renders | With |
 | --- | --- | --- |
-| Light | `<Environment resolution={256}>` containing `<Lightformer>` softboxes (a key, a fill, a rim strip and an overhead panel) on a mid-gray backdrop | An environment is infinitely far away, so lighting **does not depend on model size or position**. Large softboxes give soft wrap-around light and clean reflections on glossy and metallic products. The backdrop is never black, so nothing goes fully dark. |
-| Shadow | `<ContactShadows>` (default) or `<AccumulativeShadows>` + `<RandomizedLight>` (`shadow: "soft"`) | One grounded shadow under the product, never a set of crossing hard shadows. The shadow is drawn on a transparent plane, so it falls **onto the 2D background** (see §3.2). |
-| Tone | `THREE.NeutralToneMapping`, exposure `2^brightness` | Khronos PBR Neutral was designed for e-commerce: base colors render true, and only real highlights roll off. |
-| Color | `outputColorSpace = SRGBColorSpace`, physically correct lights | Standard; matches how GLB materials were authored in Blender. |
+| **Blender** | the scene: backdrop, products, light, shadows, device screens | Cycles for the final, EEVEE for previews |
+| **The browser** | images, ornaments, type | the same `SlideStage` in the editor, the headless render and the export |
 
-No `directionalLight`, `pointLight`, `ambientLight` or `hemisphereLight` exists in the scene. The
-environment is the only light source, so nothing else can add up.
+Text is laid out, measured and edited constantly; light is expensive to compute and cheap to
+keep. Keeping them apart means a text edit never re-renders a scene, and the scene never has to
+understand text.
 
-### 1.3 Looks
+### 1.1 What Blender gets
 
-A look is a fixed, tested arrangement of Lightformers. Each look is a small data table in
-`scene/studio/looks.ts`, so a person can read it as a lighting diagram:
+`xds/scene.py` turns a slide into a **spec**: the canvas size, the resolved backdrop and
+lighting, the camera, and the slide's visible render nodes with their poses, `place`, `parts`,
+`animation` and device screens (as rendered PNGs), every file as an absolute path. Text, images
+and 2D relations are not in it.
+
+The **scene key** is a hash of the spec with every file replaced by its content hash, plus the
+quality and the renderer's own code. Renders are cached as `cache/scene/<key>.png` and `.json`,
+so a slide renders again only when something Blender sees changed, in any command, the editor
+included, and across formats of the same size.
+
+### 1.2 Two qualities
+
+| | Engine | Size | Used by |
+| --- | --- | --- | --- |
+| `preview` | EEVEE, 16 samples | at most 800 px on the long side | the editor, while you drag or type |
+| `final` | Cycles, `render.samples` (128) with adaptive sampling and denoising, on the GPU | the format's size | the editor at rest, `xds render`, `audit`, `export` |
+
+On an Apple M4 a preview takes about 0.2 s and a final about 10 s for a phone on a slide. A slide
+whose backdrop is `solid` and that has no products needs no render at all: its scene is its color.
+
+### 1.3 The worker
+
+`xds/blender/worker.py` runs inside Blender (`blender -b --factory-startup --python worker.py`)
+and reads one JSON command per line. It keeps its scene between commands: models are imported
+once per render node and posed from their rest state each time, so dragging re-renders without
+re-importing. `xds/render3d.py` runs one worker per quality (previews and finals render side by
+side) and answers from the cache when it can. Requests for one slide are **latest-wins**: a
+request still waiting when a newer one arrives is dropped, and a Cycles render running for an
+older state of that slide is stopped and its worker replaced (warmed with a tiny render, so the
+next final doesn't pay for loading GPU kernels).
+
+The worker reports, next to the PNG, where each render node landed on the canvas (its bounds and
+the convex hull of its projected vertices), the camera it used and the floor line. The editor
+picks and outlines objects with that; the audit reads the bounds.
+
+`XDS_BLENDER` names the Blender executable; otherwise xds looks for `blender` on the PATH and in
+the usual install places. Blender 4.2 or newer.
+
+---
+
+## 2. Lighting
+
+### 2.1 A virtual photo studio
+
+Each **look** is a fixed arrangement of softboxes (area lights) around the product, read as a
+lighting diagram in `looks.py`:
 
 | Look | Use for | Arrangement |
 | --- | --- | --- |
 | `softbox` (default) | anything, especially catalog shots | large key 45° off-axis, large dim fill opposite, overhead panel, faint rim |
 | `contrast` | premium or editorial products, glass, metal | narrower key, fill one stop lower, two vertical strip lights for crisp edge reflections |
-| `rim` | dark products on dark backgrounds | weak front light, two strong back strips that outline the silhouette |
-| `bright` | white or light products, high-key e-commerce | very large key, strong fill, bright backdrop; nearly shadowless |
+| `rim` | dark products on dark backdrops | weak front light, two strong back strips that outline the silhouette |
+| `bright` | white or light products, high-key e-commerce | very large key, strong fill, bright room; nearly shadowless |
 
-Every look is normalized to the same **energy budget**: the summed Lightformer intensity times
-area is equal across looks. Switching looks therefore changes the *character* of the light, not
-its overall level.
+Every look is normalized to the same **energy budget** (Σ intensity × area), so switching looks
+changes the character of the light, not its level. Around the softboxes is a gray room (the
+world), never black, so nothing goes fully dark: `rim` 0.24, `contrast` 0.30, `softbox` 0.42,
+`bright` 0.62.
 
-### 1.4 The knobs (all optional)
+**Scale-aware.** The softboxes sit five subject radii from the subject's center and are sized in
+proportion, so each keeps its solid angle; an area light's power follows its area
+(`P = L · π · A`), so the light on the product is the same for a 3 cm ring and a 2 m chair.
+
+**Shadows are real.** The softboxes cast them: parts shadow each other, recesses darken, and the
+product shadows the backdrop. Glass, metal and plastic get real reflections and bounce light.
+
+**Tone.** The view transform is Khronos PBR Neutral, designed for e-commerce: base colors render
+true and only real highlights roll off. `brightness` is the exposure.
+
+### 2.2 The knobs (all optional)
 
 | Field | Range | Default | What it does |
 | --- | --- | --- | --- |
 | `look` | see above | `softbox` | the arrangement |
-| `angle` | 0–360° | 35 | rotates the whole rig around the subject's vertical axis; the full circle is available, not a clamped range |
+| `angle` | 0–360° | 35 | rotates the whole rig around the subject's vertical axis |
 | `elevation` | 0–80° | 30 | raises or lowers the key |
-| `shadow` | `contact` · `soft` · `none` | `contact` | `soft` follows `angle`/`elevation`, so the shadow falls away from the key |
 | `brightness` | −1…+1 stop | 0 | exposure; the only brightness control |
-| `tint` | brand color token | none | tints the backdrop and fill, so reflections pick up the brand or background color |
+| `tint` | brand color token | none | tints the room and the fill, so reflections pick up the brand |
 
-`project.lighting` sets the default and `Slide.lighting` overrides individual fields. A
-project that never mentions lighting gets `softbox`, 35°, 30°, contact shadow, which is the
-"just works" path.
+`project.lighting` sets the default and `Slide.lighting` overrides individual fields. In the
+editor, hold `L` and drag on the canvas to swing the rig (`angle` sideways, `elevation` up and
+down); previews follow the drag.
 
-In the editor, **hold `L` and drag in the 3D viewport** to swing the rig: horizontal drag moves
-`angle` and vertical drag moves `elevation`, like rotating the HDRI in a product renderer. The
-environment re-renders while dragging and settles when you let go.
+### 2.3 What to expect
 
-### 1.5 Scale-awareness
-
-Anything that *does* depend on size is computed from the **subject bounds**, the `Box3` of the
-slide's visible render nodes (`scene/studio/subject.ts`):
-
-- the shadow plane sits at `bounds.min.y`, spans 4× the bounding radius, and fades over 1× the
-  radius;
-- the `soft` shadow's light radius and distance scale with the radius;
-- the auto-camera (§2) frames the bounds.
-
-A 3 cm earring and a 1.8 m lamp therefore get the same look.
-
-### 1.6 The audit checks the light
-
-Because the 3D layer is rendered to its own alpha mask, the audit can judge the lit product
-([design rules §4.6](./design-rules.md#46-subject-and-lighting-subject)): clipped highlights,
-crushed shadows, and whether the product separates from the background behind it. Each
-diagnostic names the knob to change (`brightness −0.3`, `look: "rim"`).
-
-### 1.7 What the light does and doesn't do
-
-So a change can be predicted instead of guessed:
-
-- **No self-shadowing.** The product is lit only by the environment; there is no direct light, so
-  parts don't shadow each other and recesses don't darken. `shadow` only draws on the floor.
-  Detailed assemblies look flatter than in a photo: pick a look and angle that light the faces
-  differently, and keep any shading the model itself carries.
-- **Reflections show the studio, not the slide.** The ground design is never reflected. Each
-  look's backdrop is a fixed gray (`looks.ts`): `rim` 0.24, `contrast` 0.30, `softbox` 0.42,
-  `bright` 0.62. On a dark set, metal under `bright` reflects a light-gray room and looks pasted
-  in; prefer `contrast` (crisp edge highlights from its strip lights) or `rim`.
 - **`angle` is world space**, the same convention as the camera's `yaw`, and doesn't follow the
-  camera. `angle` equal to `yaw` puts the key at the camera; with `yaw: -55` the default `angle: 35`
-  lights the product from 90° to the side.
-- **`brightness` is exposure** (×2^brightness on the whole image). It lifts highlights and
-  shadows together and never adds shape, so it can't rescue a flat or dark product; fix the
-  material, the look or the angle.
+  camera: `angle` equal to `yaw` puts the key at the camera.
+- **Reflections show the studio**: the softboxes and the gray room, and a `sweep` backdrop (real
+  geometry). On a dark set, metal under `bright` reflects a light room; prefer `contrast` or `rim`.
+- **`brightness` lifts everything together.** It never adds shape; fix the material, the look or
+  the angle instead.
+- **Device screens are light, not surfaces.** A screen's page is drawn as emission, corrected for
+  the view transform (its inverse is applied to the texture, and the exposure undone), so the
+  page's colors come out as designed. The brightest saturated colors (`#ff0000`) are out of the
+  transform's reach and come out a little darker with their hue kept.
 
 ---
 
-## 2. Framing: the auto-camera
+## 3. Framing: the auto-camera
 
 A slide's camera has two modes (`Slide.camera`, [data models §2.9](./data-models.md#29-camera)).
 
 **`frame` (default).** You say *where the product should appear*, and the camera works out the
-3D details:
+rest:
 
 ```ts
 { mode: "frame", x: 50, y: 55, height: 55, yaw: 25, pitch: 12, fov: 30 }
@@ -128,122 +137,66 @@ A slide's camera has two modes (`Slide.camera`, [data models §2.9](./data-model
 //            viewed from 25° to the right and 12° above
 ```
 
-`scene/studio/framing.ts` computes the camera distance from the subject's bounding sphere and
-the field of view, so the subject is the requested height. Then it shifts the **projection** with
-`camera.setViewOffset` so the subject's center lands on `(x, y)`. Shifting the projection, not the
-camera, keeps the perspective the same wherever the product sits, as a shift lens does. A
-narrow default `fov` of 30° (about an 85 mm lens) avoids the wide-angle distortion that makes
-products look cheap.
+`framing.py` takes the corners of every visible mesh's bounding box, looks at their center from
+`yaw`/`pitch`, refines the distance until the projected points span `height`, then **shifts the
+lens** (Blender's camera shift) so the projected center lands on `(x, y)`. Shifting the lens, not
+the camera, keeps the perspective the same wherever the product sits. The narrow default `fov`
+(30°, about an 85 mm lens) avoids wide-angle distortion.
 
-In the editor, orbiting changes `yaw`/`pitch`, scrolling changes `height`, and panning changes
-`x`/`y`. All of these remain plain percentages and angles that an agent can write directly
-("move the product to the right third and make it smaller" is `x: 67, height: 45`).
+In the editor, dragging the empty canvas orbits (`yaw`/`pitch`), right-dragging moves the product
+on the canvas (`x`/`y`), the wheel resizes it (`height`), and dragging the product itself moves
+it. All of these stay plain percentages and angles an agent can write ("move the product to the
+right third and make it smaller" is `x: 67, height: 45`).
 
-**`free`.** An explicit `position` / `target` / `fov` for shots the frame mode can't express. The
-editor switches a slide to `free` only when you choose *Camera → Free* in the inspector.
+**`free`.** An explicit `position` / `target` / `fov` for shots frame mode can't express. In the
+editor, orbiting turns the camera around its target and the wheel moves it closer.
 
-**Several subjects: `place`.** Frame mode places the subject as one group. For two products in
-two spots (a phone bottom left, a doorbell top right), give each render node a `place`
-(`{ x, y, height }` in canvas percent, like the frame camera). The camera is set first, from the
-nodes without `place` (or, when every node is placed, looking at the origin from `yaw`/`pitch` at
-the distance that shows the largest placed object about at its size). Then each placed object is
-scaled about its center and moved on the plane through the camera target that faces the camera,
-until its projected bounds are centered on (`x`, `y`) with `height`% of the canvas height
-(`@xds/editor-core` `placeObject`, a few fixed-point steps). All of them share one perspective, as
-products photographed side by side do. The placement lives in a wrapper group around the node's
-object, so `pose.rotation` (and `parts`) still apply while `pose.position` and `pose.scale` are
-replaced. Size-dependent things (the shadow plane, the soft-shadow light) follow the placed
-subject, as they follow any subject.
+**Several subjects: `place`.** Give each render node a `place` (`{ x, y, height }` in canvas
+percent). The camera is set first from the nodes without one (or, when every node is placed,
+looking at the origin from `yaw`/`pitch`, far enough to show the largest at about its size); then
+each placed object is scaled about its center and moved on the plane through the camera target
+that faces the camera, until its projected bounds are centered on (`x`, `y`) with `height`% of
+the canvas height (`place_object`, a few fixed-point steps). All share one perspective. Its
+`pose.rotation` still applies; position and scale are the place's. Dragging a placed object in
+the editor moves its `place`; the wheel over it sizes it.
+
+There is one implementation of this math, in the renderer: Blender is the only thing that draws
+3D, so it is the only thing that frames it.
 
 ---
 
-## 3. Backgrounds (ground designs)
+## 4. Backdrops
 
-The ground layer is 2D. It is drawn by the browser from an SVG design and sits behind the 3D
-layer. Product-showcase backgrounds rely on a small set of techniques, all of which plain SVG plus
-a color library can do. No background-specific library is needed.
+What the products stand in front of: part of the scene, rendered with it.
 
-### 3.1 The techniques
-
-| Technique | How, in SVG | Why it works |
-| --- | --- | --- |
-| **Seamless sweep (cyclorama)** | a vertical `linearGradient` from wall tone to a slightly darker floor tone, with a soft horizon band at the floor line | the classic studio paper roll: it gives the product a floor to stand on and depth without a visible edge |
-| **Spotlight / hot spot** | a `radialGradient` ellipse, lighter than the wall, **centered behind the subject** (`subject.cx`, `subject.cy`) | draws the eye to the product and separates it from the background |
-| **Vignette** | a large radial gradient from transparent to 8–15% darker at the corners | keeps attention inside the frame |
-| **Tonal color** | wall = product or brand hue at low chroma: `tone(accent, 0.94, 0.03)` light or `tone(accent, 0.18, 0.04)` dark | monochrome tonal sets look premium; saturated backgrounds fight the product |
-| **Grain** | `feTurbulence` (fractal noise) blended at 3–6% opacity | **removes gradient banding** in 8-bit PNG exports and adds a photographic texture |
-| **Soft blobs / aurora** | 2–4 circles in analogous colors with a heavy `feGaussianBlur` (radius ≈ 15% of width) | modern gradient-mesh look without a mesh library |
-| **Podium** | a 3D `cylinder` object (not ground), matte (`roughness: 0.9`), colored `tone(wall, -0.06)` | it catches the real contact shadow and reads as part of the set |
-
-### 3.2 The trick that ties it together: shared context
-
-The 3D layer renders onto a transparent canvas. Its contact shadow is semi-transparent black,
-so it **lands on whatever ground design is underneath**, and the product looks like it is
-standing in the 2D set.
-
-For that to look right, the set has to know where the product is. A design's placeholders can
-therefore read the 3D layer's measured layout:
-
-| Variable | Meaning (px) |
-| --- | --- |
-| `width`, `height` | canvas size |
-| `subject.x`, `subject.y`, `subject.w`, `subject.h` | the product's on-screen bounds |
-| `subject.cx`, `subject.cy` | its center |
-| `subject.floor` | the screen y of the floor plane under the product (the shadow line) |
-| `brand.<token>` | a brand color |
-
-The sweep's horizon follows `subject.floor`, and the spotlight centers on `subject.cx`/`cy`.
-Moving or reframing the product moves the set with it. A slide with no 3D subject falls
-back to `subject = { cx: width/2, cy: height/2, floor: height*0.7, … }`.
-
-### 3.3 The expression language
-
-Placeholders are small expressions: numbers, names (`subject.cx`, params), `+ - * / %`,
-parentheses, comparisons, and function calls. There is no ternary; use `cond(test, a, b)`.
-
-| Functions | |
-| --- | --- |
-| math | `min max clamp round floor ceil abs sin cos sqrt pow lerp cond` |
-| color (via **culori**, in OKLCH) | `tone(color, lightness, chroma?)`, `shade(color, deltaL)`, `mix(a, b, t)`, `alpha(color, a)`, `hue(color, degrees)` |
-
-Colors are worked out in OKLCH, so "10% darker" looks equally darker for every hue, unlike
-HSL. `apps/studio/src/design/resolve.ts` evaluates the expressions with `expr-eval`. The Python
-gate parses the same grammar with a restricted `ast` walk to catch unknown names and syntax
-errors. `tests/fixtures/design-expressions.json` is run through both, so they cannot disagree.
-
-The grammar is deliberately small: decimal numbers, `'…'`/`"…"` strings, dotted names,
-`+ - * / %`, unary minus, parentheses, one (non-chained) comparison, and calls to the functions
-above. `and`/`or`/`not`, `^`, `**`, `?:`, indexing, exponent and hex numbers are rejected. `%` and
-`round` behave as in JavaScript.
-
-**Color params** take a `#rrggbb` hex or a brand token name; a token is replaced by its hex
-before evaluation. Color functions return lowercase `#rrggbb` (or `#rrggbbaa` when alpha < 1);
-`mix` interpolates in OKLab, and out-of-gamut results are brought into sRGB by reducing chroma.
-
-**Loops.** `data-xds-repeat="i"` with `data-xds-count="{{expr}}"` repeats an element `count`
-times. Inside it, `i` runs from 0 to count − 1 and `n` is the count. The count is evaluated in the
-outer scope, floored and clamped to 0–500; nested loops need distinct names, and `n` always
-refers to the innermost loop. Both attributes are removed from the output. Each ground node's
-SVG ids (gradients, filters) are prefixed per instance, so two grounds never share a gradient.
-
-### 3.4 Starter designs
-
-`xds/resources/designs/` holds tested starters: `solid`, `sweep`, `spotlight`, `aurora`,
-`grain-solid`, `split-tone` and `vignette-dark`. A new project gets `solid` (its first slide's
-background, since the ground layer paints the whole canvas and there is no page color); copy the
-others in when you want them:
-
-```bash
-uv run xds design add ~/xd-projects/launch sweep
+```ts
+backdrop: { kind: "solid" | "sweep"; color: string; floor?: string; shadow?: boolean }
 ```
 
-Each starter is an ordinary design file, meant to be read, changed and copied.
+- **`solid`** is the color, flat and exact to the hex. The scene renders with a transparent film
+  and a **shadow catcher** on the floor under the products, and the stage draws the color under
+  it, so the products' shadows fall on it (`shadow: false` leaves them off; a camera below the
+  floor sees no catcher). A solid slide without products needs no render.
+- **`sweep`** is a seamless studio paper roll: a floor, a quarter-circle cove and a wall, placed
+  opposite the camera and scaled to the subject and the camera distance, in `color` (the wall)
+  and `floor` (default: the wall's color), blending up the cove. Like a studio set it has its
+  own lights, which light only the sweep (light linking): a background light behind the subject
+  that brings the wall right behind it to about 90 % of its color, falling off towards the
+  edges, and a floor light overhead at about 75 %. The products keep the look's light, and still
+  cast their shadows on the floor.
 
-### 3.5 Background rules of thumb (also checked by the audit)
+`project.backdrop` is the default and `Slide.backdrop` overrides fields. A color is a brand token
+or `#rrggbb`.
 
-- Keep the background **quiet behind the product and the text**: low luminance variance there
-  (`BUSY_BACKGROUND`).
-- The product must **separate** from what is directly behind it: its silhouette edge needs
-  luminance contrast, not just hue contrast (`SUBJECT_LOW_SEPARATION`).
-- The background must not be the most eye-catching thing on the slide. The audit's
-  saliency check flags `ATTENTION_ON_BACKGROUND`.
+There are no background layers, designs or patterns any more: a gradient, a glow or a texture
+behind a product is a property of the set and the light, and anything graphic belongs on the 2D
+layer, in front of the scene.
+
+### 4.1 Rules of thumb
+
+- Keep text on calm parts of the scene: contrast is measured against the real pixels behind each
+  line (`LOW_CONTRAST`), at its weakest point.
+- Separate the product from the backdrop by value, not just hue: a dark product on a light sweep,
+  or the `rim` look on a dark one.
+- A sweep in a brand color reads as a set; a solid in a brand color reads as a graphic. Pick one
+  per deck.

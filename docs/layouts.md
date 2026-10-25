@@ -78,8 +78,8 @@ xds init PROJECT --layout ID                      # seed the first slide (roles 
 | Mode | What happens on the slide |
 | --- | --- |
 | `fill` (default) | Every existing text node whose role's level matches a slot keeps its words, role and color and **takes the slot's layout** (box, relations, scale, treatments), keeping its id so other relations still reach it. Slots nobody fills are created with placeholder text. Text nodes with no slot for their level stay where they are and are listed as `kept`. An existing logo image is re-placed; ornaments are added. |
-| `replace` | The slide's text, image and shape nodes are removed (the background and the 3D nodes stay, groups nobody uses are dropped) and the layout's nodes added. |
-| `new` | A new slide after the given one, with the previous slide's full-canvas background (none when a master background covers the canvas), the layout's nodes and groups. |
+| `replace` | The slide's text, image and shape nodes are removed (the scene stays: its 3D nodes, camera and backdrop; groups nobody uses are dropped) and the layout's nodes added. |
+| `new` | A new slide after the given one, with the previous slide's backdrop override, the layout's nodes and groups. |
 
 In every mode: ids are made project-unique the way the editor does it (`headline`,
 `headline-2`), relations between the layout's nodes are remapped to the ids they got, groups

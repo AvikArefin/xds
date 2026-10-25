@@ -70,6 +70,15 @@ say "Putting the xds command on your PATH"
 uv tool install --editable . --force
 uv tool update-shell >/dev/null 2>&1 || true
 
+# 5. Blender renders the scenes; it is installed separately (the same lookup xds uses)
+say "Looking for Blender (the scene renderer)"
+if blender_path=$(uv run python -c 'from xds.render3d import find_blender; print(find_blender())' 2>/dev/null); then
+  echo "Found $blender_path"
+  blender_missing=0
+else
+  blender_missing=1
+fi
+
 cat <<EOF
 
 XDS is installed in $DIR.
@@ -81,4 +90,14 @@ EOF
 if [ "$(uname -s)" = Linux ]; then
   echo "On Linux, if rendering fails with missing libraries, run once:"
   echo "  cd $DIR && sudo \$(which uv) run playwright install-deps chromium"
+fi
+if [ "$blender_missing" = 1 ]; then
+  echo
+  echo "Blender was not found. XDS renders its 3D scenes with Blender 4.2 or newer:"
+  if [ "$(uname -s)" = Darwin ]; then
+    echo "  brew install --cask blender      (or download it from https://www.blender.org/download/)"
+  else
+    echo "  install it from https://www.blender.org/download/ (or your package manager, if it has 4.2+)"
+  fi
+  echo "If it is somewhere unusual, set XDS_BLENDER to its executable."
 fi

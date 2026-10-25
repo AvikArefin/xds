@@ -28,26 +28,27 @@ editor.
 | Area | Contents |
 | --- | --- |
 | **SlideRail** (left) | slides (click, drag to reorder, double-click the name to rename, `+`, duplicate, trash); **Audit** (**Live**: the text and spacing rules run on the active slide after every edit, a preview with its own counts and findings; then the audit's counts, findings with a **Fix** link where the fix is one value, **Fix all on this slide**, an eye to hide or show them on the canvas, `Shift + A`); **Format** (preset or custom size); toolbar: Open, Search, Snapshots, Undo, Redo, Save |
-| **Stage** (center) | the mode switch (Present, then the layers front → back); in 3D: Move/Rotate/Scale and World/Local; in layer modes: Snap and Guides (`G`). The canvas is the export's own renderer. Zoom floats at its bottom-right (click the % to fit). After an audit, findings are outlined on the canvas. |
-| **Side panel** | Present: **Layers**, **Master** (the nodes on every slide, and whether this slide shows them) and **Exports**. 3D: the slide's objects, **+ Add model…** (Library or From file), **+ Add shape…**. 2D: **+ New image…** (Library logos, the project's images, or **Shape…**: a drawn ornament). Text / 2D / Background: the layer's nodes and **+ New …** |
-| **Inspector** (right) | Present: the brand (colors, type roles, default lighting). 3D: the object's pose and **Place on canvas**, the slide's Camera and Lighting. Other layers: the selected node's box, its **Layout** (group, pins, align to, stack, fit to text), its **Group** when it is in one (direction, gap, align, padding, the box's pins, Ungroup), **Master** (show on every slide), **Variant** (an override for this format's orientation class) and its layer's fields (Text adds **Wrap** and **Treatments**). |
+| **Stage** (center) | the mode switch (Present, then the layers front → back: Text, 2D, Scene); in Scene: what dragging an object does (**Move**, **Turn**, **Size**); in Text and 2D: Snap and Guides (`G`). The canvas is the export's own renderer. Zoom floats at its bottom-right (click the % to fit), the **scene status** at its bottom-left. After an audit, findings are outlined on the canvas. |
+| **Side panel** | Present: **Layers**, **Master** (the nodes on every slide, and whether this slide shows them) and **Exports**. Scene: the slide's objects, **+ Add model…** (Library or From file), **+ Add shape…**. 2D: **+ New image…** (Library logos, the project's images, or **Shape…**: a drawn ornament). Text / 2D: the layer's nodes, flow groups folded under their group's row, and **+ New …** |
+| **Inspector** (right) | Present: the brand (colors, type roles, default lighting, default backdrop, final render quality). Scene: the object's pose and **Place on canvas**, the slide's Camera, Lighting and Backdrop. Text and 2D: the selected node's box, its **Layout** (what it is attached to, the pin diagram, **Attach to…**, fit to text), its **Group** when it is in one (direction, gap, align, padding, the box's pins, Ungroup), **Master** (show on every slide), **Variant** (an override for this format's orientation class) and its layer's fields (Text adds **Wrap** and **Treatments**). |
 
-**Layers** (Present): drag a row onto another to move that layer there (saved). The eye hides a
+**Layers** (Present): Scene at the back, then 2D, then Text; the order is fixed. The eye hides a
 layer on the canvas only, so you can work on what's under it; it is never saved, and exports
 always include every layer. Double-click a row to edit that layer.
 
 **Node rows**: drag to reorder, eye to hide (saved: left out of exports), lock to stop canvas
-edits (editor only). A selected row adds bring forward, send backward and delete.
+edits (editor only). A link icon means the block is attached to something (hover: what). A flow
+group's members sit under the group's row: click it to select the group, fold it, or ungroup it.
+A selected row adds bring forward, send backward and delete.
 
 ## 2. Modes
 
 | Mode | Key | Edits |
 | --- | --- | --- |
-| **Present** | `1` | nothing on the canvas; the brand, layer order and exports |
+| **Present** | `1` | nothing on the canvas; the brand and exports |
 | **Text** | `2` | `type` nodes |
 | **2D** | `3` | `image` nodes |
-| **3D** | `4` | `render` nodes, camera and lighting |
-| **Background** | `5` | `ground` nodes |
+| **Scene** | `4` | `render` nodes, the camera, the lighting and the backdrop |
 
 Every layer is visible (unless hidden with its eye in Layers); the mode decides which one you can
 edit, and the store rejects edits to any other.
@@ -60,23 +61,31 @@ Shortcuts are ignored while typing in a field.
 | --- | --- |
 | `Cmd/Ctrl + S` · `Z` · `Shift + Z` | save · undo · redo |
 | `Cmd/Ctrl + K` · `O` | command palette · open project |
-| `1`–`5` | switch mode |
+| `1`–`4` | switch mode |
 | `A` · `Shift + A` · `G` | run audit · toggle audit regions · toggle guides |
 | `Delete` / `Backspace` | delete the selection (respects locks) |
 | `Shift + click` · marquee · `Cmd/Ctrl + A` | add to the selection · select by area · select all in the layer |
 | `Cmd/Ctrl + D` | duplicate the selection; with nothing selected, the slide |
 | `Cmd/Ctrl + C` · `V` | copy the selection (or, with nothing selected, the slide) · paste |
 | `Cmd/Ctrl + G` · `Shift + Cmd/Ctrl + G` | group the selection as a column · ungroup |
-| arrows | nudge: 2D 1 px (`Shift`: `u`); 3D 1 cm (`Shift`: 10 cm) |
+| arrows | nudge: 2D 1 px (`Shift`: `u`); Scene 1 cm (`Shift`: 10 cm) |
+| `M` · `R` · `S` (Scene) | dragging an object moves it · turns it · sizes it |
 | `Escape` | close the palette or a list; clear the selection |
-| drag a related block | edits its relation instead of its box: a stack's gap, a pin's or align's offset (whole units while Snap is on); a side the layout sizes snaps back. In a group: along the flow, past a neighbor's center, it reorders; across, it snaps back; all members together move the group |
+| drag a knob on a selected block's edge | attach that edge: onto a block beyond it, stack against it (the top knob onto a block above: *below it*); onto a block beside it, share the edge; onto the canvas, pin it to the nearest line (margin, center, third, edge). A label says what you'll get; nothing moves when you let go |
+| click a group member · double-click | select the whole flow group · work on that one member (until you click outside the group) |
+| drag a related block | edits its relation instead of its box: a stack's gap, a pin's or align's offset (whole units while Snap is on); a side the layout sizes snaps back. In a group: along the flow, past a neighbor's center, it reorders; across, it snaps back; the whole group moves the group |
 | drag or resize a block | **gap readouts**: the gap to the nearest block above, below, left and right, in `u`, with `=` when two sides match; with Snap on, a gap snaps to the `u` scale when no edge, margin or third is closer (`Alt` inverts snapping) |
 
-3D viewport: **left-drag** orbits (`yaw`/`pitch`), **right-drag** moves the product on the canvas
-(`x`/`y`), **scroll** resizes it (`height`), **`L` + drag** swings the light (`angle`/`elevation`),
-the **gizmo** moves, rotates or scales the selected object on this slide. Clicking any part of a
-model selects the whole model: parts, animation and device screens are set in the file by an
-agent, and the editor keeps them as they are.
+Scene: Blender renders what you see. While you drag, the canvas shows fast previews as they
+arrive (a dashed outline follows the pointer at once); when you stop, the final renders
+(Cycles, a few seconds; the status at the bottom-left shows its progress). **Drag an object** to
+move it on the canvas (a placed object's `place`, else the subject's `camera.x/y`), or with
+**Turn** or `Alt` to spin and tilt it (`pose.rotation`), or with **Size** to scale it. On the empty
+canvas, **left-drag** orbits (`yaw`/`pitch`), **right-drag** moves the subject (`x`/`y`),
+**scroll** resizes it (`height`; over a placed object, that object), **`L` + drag** swings the
+light (`angle`/`elevation`). Clicking any part of a model selects the whole model: parts,
+animation and device screens are set in the file by an agent, and the editor keeps them as they
+are.
 
 **Copy and paste** is the editor's own clipboard (not the system one; it empties when another
 project opens). Pasted nodes land on the active slide **in the same place** as the originals, in
@@ -95,10 +104,10 @@ reloads from disk. Undo has one step per drag or field change.
 
 - **New project**: `Cmd/Ctrl + O` → **New project** → name, folder, format → **Create**. (Terminal:
   `xds init ~/xd-projects/launch --name "Launch"`.) It starts with one slide on a `solid`
-  background, a one-color brand, and an `AGENTS.md` for AI agents.
+  backdrop, a one-color brand, and an `AGENTS.md` for AI agents.
 - **Start from a layout**: `Cmd/Ctrl + K` → **Apply layout…** → a layout (its intent is the
   hint) → **Fill this slide** (your text blocks keep their words and take the layout's places by
-  level), **Replace this slide's text and 2D** (the background and 3D stay) or **New slide after
+  level), **Replace this slide's text and 2D** (the scene stays) or **New slide after
   this one**. The editor saves, applies and reloads; roles the layout needs are added. Layouts
   are written in relations, so the slide survives a format change. (Terminal: `xds layout list`,
   `xds layout apply . ID --mode new`; see [layouts](./layouts.md).)
@@ -106,7 +115,7 @@ reloads from disk. Undo has one step per drag or field change.
   snapshots, newest first: the ones you took (**Snapshot now…**, with a label), the ones taken
   automatically before a big save (a format change, a slide added or removed, more than a quarter
   of the nodes changed), the safety copy taken before every restore, and migrate backups.
-  **Restore** replaces project.json, designs and screens on disk and reloads the editor; the state
+  **Restore** replaces project.json and screens on disk and reloads the editor; the state
   before is itself a snapshot, so a restore can be undone from the same list. Snapshots live in
   `.snapshots/`; the twenty newest automatic ones are kept, labelled ones until deleted.
   (Terminal: `xds snapshot . --label "…"`, `xds snapshot . --list`, `xds restore . ID`.)
@@ -117,18 +126,16 @@ reloads from disk. Undo has one step per drag or field change.
   then `2` → **+ New text…** → a role. Drag it, or type in the inspector; edges snap to the margin,
   the grid and other blocks. **Wrap**: Balance evens out a headline's lines, Pretty avoids a lone
   last word.
-- **Pin and align**: the inspector's **Layout** section ties a block's box to something that
-  survives a format change. **Pins** put an edge (or the center) on a line of the format: the
-  margin, the safe zone, the canvas edge, the center or a third, plus an offset in units; pin
-  both edges of an axis and the box is sized by them. **Align X / Y** shares an edge with another
-  block (its left, center or right; top, middle or bottom), with an offset. **Stack** places the
-  block a **Gap** in units *Below*, *Above*, *Right of* or *Left of* another block, ink to ink,
-  so it follows that block's last line wherever it wraps. **Fit to text** (Text only) makes the
-  box as tall as its lines. The canvas shows the selection's relations: a tick on the pinned
-  line, a dotted line to the aligned edge, a line to the stack anchor with the gap. Dragging,
-  nudging or typing a coordinate of a related block edits its gap or offset instead (whole units
-  while Snap is on); a side the layout sizes snaps back. **Free** drops a relation and leaves the
-  box where it is.
+- **Attach**: a block attached to something stays right in every format. Select it and drag one
+  of the **knobs** on its edges: onto another block to stack against it or share that edge, onto
+  the canvas to pin the edge to the nearest line of the format. The relation is measured where
+  the block already is, so nothing jumps. The inspector's **Layout** lists what the block is
+  attached to, as sentences ("2u below Headline", "Left on the margin"), each with its gap or
+  offset and an unlink button; the **pin diagram** pins an edge (or a center) to its nearest line
+  with a click (click again to unpin), and **Attach to…** picks a block from a list. The canvas
+  shows the relations of the selected block, each with a chip that detaches it (×). Dragging an
+  attached block edits its gap or offset instead (whole units while Snap is on); blocks attached
+  to it follow. **Fit to text** (Text only) makes the box as tall as its lines.
 - **Expressive type**: give the role the `expressive` level (Present → Typography → Level) so its
   size can run free, then the Text inspector's **Treatments**: **Skew** (degrees), **Fill**
   Solid or None, **Stroke** (width in units, a color token), **Extrude** (depth, angle, steps,
@@ -138,15 +145,16 @@ reloads from disk. Undo has one step per drag or field change.
   system (Present → Brand), and the audit's `expression` rules say when a second angle, slant,
   stroke or ornament family creeps in ([design rules §8](./design-rules.md#8-expression-and-coherence)).
 - **Group a column**: select two or more blocks of a slide and press `Cmd/Ctrl + G` (or
-  **Group as column / row** in the palette, or **Group** in the Layout section). They become a
-  flow group named after the first: laid out in order along the direction with a **Gap** in
-  units between their ink, cross-aligned by **Align**, and the canvas shows the group's dashed
-  box. The **Group** section edits it; **Pins** on the group place its box on the format's lines
-  (then **Padding** insets the members), and unpinned it packs where its members are. Drag a
-  member past a neighbor to reorder; drag them all to move the group. **Ungroup** (`Shift +
-  Cmd/Ctrl + G`) leaves the blocks where the flow put them. Members' own stacks and aligns are
-  overridden while they are in the group; their list rows carry the group's name.
-- **Masters**: a block that belongs on every slide (the background, the logo, a footer) is made
+  **Column** / **Row** in the Layout section, or the palette). They become a flow group named
+  after the first: laid out in order along the direction with a **Gap** in units between their
+  ink, cross-aligned by **Align**, and the canvas shows the group's dashed box. A group selects as
+  one: click any member to select them all and drag the group; double-click to work on one
+  member, and drag it past a neighbor to reorder. The **Group** section edits it; **Pins** on the
+  group place its box on the format's lines (then **Padding** insets the members), and unpinned it
+  packs where its members are. **Ungroup** (`Shift + Cmd/Ctrl + G`, or the group row's button)
+  leaves the blocks where the flow put them. Members' own stacks and aligns are overridden while
+  they are in the group; the layer list shows them under the group's row.
+- **Masters**: a block that belongs on every slide (the logo, a footer, a frame) is made
   a master node: select it and tick **Master → Show on every slide** in the inspector (or the
   palette). It moves to the project's master nodes, drawn behind each slide's own nodes of its
   layer, and its list row says *master*. Edit it on any slide: the change is for every slide.
@@ -163,10 +171,12 @@ reloads from disk. Undo has one step per drag or field change.
   values). To see the deck in another class without changing the project, use the Present
   panel's **Also export as…** (below), or `xds reflow . --check` for a table of what breaks per
   class.
-- **Background**: there is no page color. Each slide's back Background node covers the canvas, and
-  new slides copy the previous slide's (unless a master background covers every slide). To change
-  it: `5`, select it, change its design or knobs. **+ New background…** adds a project design or
-  a starter on top. The audit reports `UNCOVERED_CANVAS` if nothing covers the canvas.
+- **Backdrop**: what the products stand in front of, rendered with the scene. Scene inspector →
+  **Backdrop**: **Solid** (a flat color, exact to the hex, the products' shadows on it; untick
+  **Shadow** to leave them off) or **Sweep** (a studio paper roll in the **Wall** color with an
+  optional **Floor**, lit with the scene). It overrides the project's backdrop on this slide;
+  **Use for all slides** makes it the project's, and Present → Brand → **Default backdrop** edits
+  that. A new slide takes the backdrop of the one before.
 - **Logo**: `3` → **+ New image…** → **Library** → a cortextech logo (`full-logomark` on dark
   backgrounds, `-white-bg` on white; always the full logo, on every slide). It's referenced, never copied, and
   arrives at its own aspect with Contain fit.
@@ -178,13 +188,16 @@ reloads from disk. Undo has one step per drag or field change.
   the shape's own knobs (points, count, spread, radius, angle, sweep). The audit's expression rules
   keep ornaments to one family and one stroke width per slide.
 - **3D model**: `4` → **+ Add model…** → **Library** (iPhone 17 Pro, MacBook Pro 14″, referenced,
-  never copied) or **From file…** (`.glb`, `.gltf`, `.dae`, or drop on the canvas). It arrives
-  framed and lit. Right-drag and scroll to place it; the gizmo or pose fields tilt it on this
-  slide only.
-- **Two products in their own spots**: select each and tick **Place on canvas**, then set its X, Y
-  and Height in % of the canvas. The camera keeps the view direction; rotation still applies.
-- **Lighting**: usually nothing to do. 3D inspector → **Lighting**: Look (four thumbnails), Angle
-  (dial), Elevation, Shadow, Brightness, Tint. **Use for all slides** makes it the project default.
+  never copied) or **From file…** (`.glb`, `.gltf`, or drop on the canvas). It arrives framed and
+  lit. Drag it to place it, scroll to size it; **Turn** (or `Alt`-drag) or the pose fields tilt it
+  on this slide only.
+- **Two products in their own spots**: select each and tick **Place on canvas**, then drag it where
+  it goes and scroll over it to size it (or type X, Y and Height in % of the canvas). The camera
+  keeps the view direction; rotation still applies.
+- **Lighting**: usually nothing to do. Scene inspector → **Lighting**: Look (four thumbnails), Angle
+  (dial), Elevation, Brightness, Tint. Shadows are real: they come from the look's lights. **Use
+  for all slides** makes it the project default. Present → Brand → **Final render** sets the
+  Cycles samples (more is cleaner and slower).
 - **Fonts**: Present → Typography header → download button → a Fontshare family. It's fetched once
   into the xds font library and shared by every project.
 - **Format**: the rail's **Format** selector. Picking another preset (or typing a custom size)
@@ -217,8 +230,9 @@ reloads from disk. Undo has one step per drag or field change.
 | Where | Shows |
 | --- | --- |
 | status bar | notices; an *n live* chip (click: the Live section); Saved / Unsaved changes; the format and its unit `u` and margin `m` |
+| scene status (canvas, bottom-left) | **Final**; **Rendering preview…**; **Rendering final** with its progress; *showing an older picture* while the next renders; a render error |
 | rail | live findings for this slide (the Live section); audit counts and findings; per-slide error/warning badges |
-| canvas | live findings as thin dashed outlines; audit regions, with the message and fix on hover (both follow the eye toggle, `Shift + A`) |
+| canvas | live findings as thin dashed outlines; audit regions, with the message and fix on hover (both follow the eye toggle, `Shift + A`); the selected block's relations with their chips; a group's dashed box |
 | inspectors | amber fields outside their guide range, fill bars on bounded fields |
 | whole window | the migrate screen for an older project |
 | Present panel | export progress and finished files |

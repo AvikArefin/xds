@@ -24,24 +24,28 @@ flowchart TB
   subgraph Python["xds/"]
     SAVE["project.save()"]
     WATCH["project.watch()"]
+    SCN["scene renderer (render3d + Blender)"]
     BR["browser.render()"]
     AUD["audit.run()"]
     EXP["export.run()"]
   end
 
   subgraph Disk["project.xds/"]
-    SRC["project.json · designs/ · assets/ · fonts/"]
+    SRC["project.json · screens/ · assets/ · fonts/"]
     SNAP[".snapshots/"]
+    SCACHE["cache/scene/&lt;key&gt;"]
     CACHE["cache/&lt;hash&gt;/ · cache/targets/&lt;preset&gt;/"]
     OUT["export/&lt;stamp&gt;/"]
   end
 
   H --> ACT --> DOC
+  DOC -->|"the scene loop: POST /api/scene"| SCN --> SCACHE
   DOC -->|"Cmd/Ctrl+S: PUT /api/project"| SAVE --> SRC
   SAVE -.->|"a big save: copy first"| SNAP
   A -->|"edit"| SRC
   SRC --> WATCH -->|"SSE changed"| DOC
   C --> BR & AUD & EXP
+  BR --> SCN
   BR --> CACHE
   AUD --> BR
   AUD --> CACHE
@@ -51,7 +55,7 @@ flowchart TB
 
 Only `project.save()` (and, on purpose, an agent) writes source; `xds fix`, `xds reflow`,
 `xds layout apply` and `xds restore` go through the same validated write. Everything else writes
-into `cache/<hash>/` or `export/`. `.snapshots/` holds copies of the source as it was, never
+into `cache/` or `export/`. `.snapshots/` holds copies of the source as it was, never
 derived data.
 
 ---
@@ -73,7 +77,7 @@ No pointer move writes a file. An interaction calls a store action, which:
 validate with Pydantic                    (422 with paths on failure)
   → hash the file on disk; ≠ baseHash?    (409 SAVE_CONFLICT)
   → a big change? (the format, a slide added or removed, more than a quarter of the nodes)
-       → copy project.json, designs/, screens/ into .snapshots/<stamp>/ first
+       → copy project.json and screens/ into .snapshots/<stamp>/ first
   → set updatedAt; serialize (stable key order, 2-space indent)
   → write project.json.tmp, fsync, os.replace
   → return { hash, fileHash, snapshot? }
@@ -84,34 +88,49 @@ one atomic replace: there is no journal, lock or rollback, because there is noth
 to roll back. What there is instead is the snapshot: `xds restore` (or the editor's Restore tab)
 puts a copy back, after snapshotting the current state, so a restore is itself reversible.
 
-### 1.2 3D gestures
+### 1.2 Scene gestures
 
 ```mermaid
 sequenceDiagram
   participant U as Person
-  participant TC as drei TransformControls
-  participant O as Object3D
+  participant O as Overlay3D
   participant S as store
-  U->>TC: drag the gizmo
-  TC->>O: move live (OrbitControls locked)
-  U->>TC: release
-  TC->>S: commitPose(nodeId, poseFromObject3D(O))
-  S->>S: write slide.nodes[node].data.pose (one undo step)
+  participant L as scene loop
+  participant B as Blender (via POST /api/scene)
+  U->>O: drag an object (or the empty canvas)
+  O->>S: beginGesture(); patch camera / place / pose.rotation / lighting on every move
+  S->>L: the scene signature changed
+  L->>B: preview (EEVEE), one in flight, always the newest state
+  B-->>L: picture + where each object landed
+  L->>S: show it (the canvas never blanks)
+  U->>O: release
+  O->>S: endGesture() (one undo step)
+  L->>B: after 450 ms still: final (Cycles)
+  B-->>L: the final picture
 ```
 
-Only the active slide's render node is written. The catalog object's `pose` stays the default for
-every other slide.
+Only the active slide is written: its render node's `data.place` or `data.pose`, or its `camera`
+or `lighting`. The catalog object's `pose` stays the default for every other slide.
 
 **Camera** gestures write the active slide's `camera`. In `frame` mode, orbit changes `yaw` and
-`pitch`, scroll changes `height`, and pan changes `x` and `y`. **Lighting** gestures (`L` + drag,
-or the inspector) write the active slide's `lighting` fields. A slide without a `lighting` block
-shows the project default; the first change creates the block with just the changed fields.
+`pitch`, the wheel changes `height`, and right-drag (or dragging the framed product) changes `x`
+and `y`. **Lighting** gestures (`L` + drag, or the inspector) write the active slide's `lighting`
+fields. A slide without a `lighting` block shows the project default; the first change creates
+the block with just the changed fields. The same holds for `backdrop`.
+
+### 1.3 Attaching
+
+Dragging a block's edge knob onto another block or a format line calls `attach(id, relation)`
+with a relation measured where the block is (`@xds/editor-core` `connectorIntent` →
+`relationForIntent`), one undo step. The layout then resolves to the same place, so nothing moves.
+Dragging an attached block afterwards writes its relation's gap or offset (`followEdit`), never
+its box.
 
 ---
 
 ## 2. Input: an agent editing files
 
-An agent edits `project.json`, designs, screens or assets directly, then uses the CLI
+An agent edits `project.json`, screens or assets directly, then uses the CLI
 ([agent guide](./agent-guide.md)). **The file on disk is the truth.** If the editor is open:
 
 ```text
@@ -132,9 +151,9 @@ change (`409 SAVE_CONFLICT`), the editor reloads the file in the same way.
 
 ```mermaid
 flowchart LR
-  CLI["xds &lt;cmd&gt;"] --> check["check → project.load() + designs.check()"]
+  CLI["xds &lt;cmd&gt;"] --> check["check → project.load() + models3d.check_project()"]
   CLI --> guide["guide → formats.derive(format)"]
-  CLI --> render["render → browser.render()"]
+  CLI --> render["render → render3d.render_slides() (Blender) + browser.render()"]
   CLI --> measure["measure → browser.measure_text() + text-only rules"]
   CLI --> audit["audit → browser.render() + audit.run()"]
   CLI --> export["export → audit gate + copy"]
@@ -151,8 +170,8 @@ flowchart LR
 The CLI reads saved source only. `--json` makes every command machine-readable.
 
 `xds measure` is the fast path for text: one browser page visits
-`/render?slide=<id>&layers=type` for each slide, so only the type layer mounts (no WebGL, no
-models, screens, designs or images), waits for `window.xds.ready` (fonts loaded, stacks placed)
+`/render?slide=<id>&layers=type` for each slide, so only the type layer mounts (no scene, no
+Blender, no images), waits for `window.xds.ready` (fonts loaded, stacks placed)
 and calls `window.xds.measure()`. `layout.py` turns each `SlideMeasure` into per-block lines,
 heights and stacks and runs the audit rules that need only text geometry. Nothing is cached.
 
@@ -163,11 +182,11 @@ heights and stacks and runs the audit rules that need only text geometry. Nothin
 ```text
 GET /api/project
   → project.load(): read project.json, Pydantic-validate, compute hash
-  → designs.load_all(): parse each designs/*.svg manifest
-  → respond { apiVersion, project, designs, hash, check: { ok, findings } }
+  → respond { apiVersion, project, hash, check: { ok, findings }, guide }
 editor
   → verify apiVersion
   → document = project; baseHash = hash; subscribe /api/events
+  → the scene loop asks for the active slide's scene (a cache hit when it was rendered before)
 ```
 
 A project that fails the gate still opens, read-only, with the findings listed. This lets a person
@@ -180,39 +199,47 @@ see what an agent broke. It never falls back to a demo project.
 ```mermaid
 sequenceDiagram
   participant CLI as xds render / audit / export
+  participant R as render3d.py
+  participant B as Blender (worker.py)
   participant PW as browser.py (Playwright)
   participant P as /render page
-  participant D as cache/<hash>/
+  participant D as cache/
+  CLI->>R: render_slides(project, slides)
+  R->>R: per slide: screens → cache/screens/; scene spec; scene key
+  R->>D: cache/scene/<key>.png exists? reuse
+  R->>B: else render final (Cycles)
+  B-->>D: cache/scene/<key>.png + .json
   CLI->>PW: render(project, slides)
   PW->>P: open /render?slide=s1 (viewport = format, DPR 1)
-  P->>P: load project, fonts, GLBs, designs, screen PNGs (rendered first)
-  P->>P: build environment + shadows, auto-frame, resolve ground with subject.*
+  P->>P: load project, fonts, images; POST /api/scene → the cached final
   P-->>PW: window.xds.ready
-  PW->>D: screenshot → slides/1-s1.png
+  PW->>D: screenshot → <hash>/slides/1-s1.png
   PW->>P: window.xds.measure()
-  P-->>PW: SlideMeasure (text lines, boxes, subject)
+  P-->>PW: SlideMeasure (text lines, boxes, the products' bounds from the scene meta)
   PW->>P: window.xds.showLayers([...]) for each pass
-  PW->>D: layer alpha masks + background-only composite
+  PW->>D: the 2D layers' alpha masks + background-only composite
   PW->>D: measure/s1.json
 ```
 
+A scene renders only when its key changes: the key covers what Blender sees of one slide (its
+backdrop, light, camera, render nodes, the objects and the files they use, by content) and the
+renderer's code, so editing text, images or relations never re-renders a scene, and neither does
+editing another slide. The editor and the CLI share `cache/scene/`: a final the editor rendered
+is the one the export uses.
+
 If a slide's PNG for the current hash already exists and its slide key (below) still points at this
 hash, it is reused, so `audit` followed by `export` renders once; after an xds update the key
-changes with the studio build, so the slide is drawn again. A slide is also reused across hashes when its own key is unchanged (its JSON, its
-position, the rest of `project.json` minus other slides and timestamps, every other source file,
-and the studio build): `cache/slide-keys/<key>.json` points at the dir that has it, and its files are
-hard-linked in. Editing one slide re-renders only that slide. After each render the cache is pruned to the
-5 most recently used hash dirs (`KEEP_HASHES`), and slide-keys pointing at a deleted dir are dropped;
-other dirs in `cache/` (`slide-keys/`, `grid/`) are kept. Headless Chromium draws WebGL on the GPU
-(Metal on macOS), about 2.5 s per slide. `XDS_SOFTWARE_GL=1` switches to SwiftShader for machines
-without a GPU (CI); it is ~10x slower and differs slightly at anti-aliased edges. There, a hidden 3D
-layer on the render page stops drawing frames, because SwiftShader replays every frame drawn while
-hidden. The ground resolves after the render layer reports subject bounds, so a spotlight
-background lands behind the product in the same frame. Layout relations (`layout`: pins, aligns, stacks,
-fit) are resolved after the fonts load: the type layer measures each block's ink and content
-height, the stage resolves every 2D node's rect (`@xds/editor-core` `resolveLayout`) and the
-layers draw at those rects before the stage reports ready, so a screenshot never shows a block
-in an unresolved place.
+changes with the studio build and the renderer, so the slide is drawn again. A slide is also
+reused across hashes when its own key is unchanged (its JSON, its position, the rest of
+`project.json` minus other slides and timestamps, every other source file, the studio build and
+the renderer): `cache/slide-keys/<key>.json` points at the dir that has it, and its files are
+hard-linked in. Editing one slide re-composites only that slide. After each render the cache is
+pruned to the 5 most recently used hash dirs (`KEEP_HASHES`), and slide-keys pointing at a deleted
+dir are dropped; other dirs in `cache/` (`scene/`, `screens/`, `slide-keys/`, `grid/`) are kept.
+Layout relations (`layout`: pins, aligns, stacks, fit) are resolved after the fonts load: the type
+layer measures each block's ink and content height, the stage resolves every 2D node's rect
+(`@xds/editor-core` `resolveLayout`) and the layers draw at those rects before the stage reports
+ready, so a screenshot never shows a block in an unresolved place.
 
 ---
 
@@ -221,7 +248,7 @@ in an unresolved place.
 ```text
 xds audit / POST /api/audit
   → check (structural; stop here if it fails)
-  → render (§5, reusing cache)
+  → render (§5, reusing scenes and slides)
   → for each slide: MeasuredSlide = measure json + PNG/masks as numpy arrays
   → thresholds = formats.derive(format) ⊕ project.rules
   → every rule in audit/rules/* → findings
@@ -255,16 +282,19 @@ export must match the file on disk.
 ```mermaid
 flowchart LR
   PJ["project.json"] --> H["sha256 of each file, sorted by path"]
-  DS["designs/*"] --> H
+  SC["screens/*"] --> H
   AS["assets/*"] --> H
   FT["fonts/*"] --> H
   H --> SH["source hash = sha256(path:hash lines)"]
-  SH --> K["cache/&lt;hash&gt;/: renders, measurements, audit"]
+  SH --> K["cache/&lt;hash&gt;/: slide renders, measurements, audit"]
   SH --> E["export.json.sourceHash"]
+  PJ --> SP["a slide's scene spec (files by content) + quality + renderer"]
+  SP --> SK["scene key → cache/scene/&lt;key&gt;"]
 ```
 
 A different hash means a different cache folder, so stale results are never read. No "stale"
-bookkeeping is needed.
+bookkeeping is needed. The two keys differ on purpose: the source hash changes with every edit,
+the scene key only with what Blender sees.
 
 ---
 

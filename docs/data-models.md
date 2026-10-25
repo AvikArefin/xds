@@ -22,11 +22,12 @@ no longer match the models.
 flowchart TB
   subgraph Source["Editable source (on disk)"]
     PJ["project.json<br/><b>Project</b>"]
-    DS["designs/*.svg<br/><b>Design</b>"]
+    SC["screens/&lt;id&gt;/<br/>device screen pages"]
     AS["assets/ · fonts/<br/>images, GLB models, font files"]
   end
 
   subgraph Derived["Derived (on disk, disposable)"]
+    SN["cache/scene/&lt;key&gt;.png + .json<br/>Blender renders, by scene key"]
     RN["cache/&lt;hash&gt;/slides/*.png<br/>rendered slides + contact sheet"]
     AU["cache/&lt;hash&gt;/audit.json<br/>+ *.annotated.png"]
     EX["export/&lt;stamp&gt;/*.png or .pdf<br/>deliverables + export.json"]
@@ -34,27 +35,27 @@ flowchart TB
 
   subgraph Memory["In memory (editor only)"]
     ST["StudioState (zustand)"]
-    R3F["Live Three.js graph"]
   end
 
-  PJ & DS & AS -->|"GET /api/project"| ST
-  ST -->|"reconcile"| R3F
-  R3F -->|"gesture → pose patch"| ST
+  PJ & SC & AS -->|"GET /api/project"| ST
+  ST -->|"POST /api/scene (preview / final)"| SN
+  SN -->|"the picture + where each object landed"| ST
   ST -->|"PUT /api/project (Cmd/Ctrl+S)"| PJ
-  PJ & DS & AS -->|"headless render (Playwright)"| RN
+  PJ & SC & AS -->|"Blender (scene) + Playwright (2D, type)"| RN
   RN -->|"measure + rules"| AU
   RN -->|"export"| EX
 ```
 
-**Key idea:** `project.json`, `designs/`, `screens/`, `assets/` and `fonts/` are source. Everything
-else is a cache keyed by the **source hash**, a SHA-256 over all of those files, and can be deleted at
-any time. Two more folders hold copies of the source rather than derived data: `.snapshots/`
-(restorable copies of `project.json`, `designs/` and `screens/`, taken by hand and before a big
+**Key idea:** `project.json`, `screens/`, `assets/` and `fonts/` are source. Everything else is a
+cache and can be deleted at any time: slide renders and the audit under the **source hash** (a
+SHA-256 over all of those files), and scene renders under their **scene key** (what Blender sees
+of a slide, `cache/scene/`). Two more folders hold copies of the source rather than derived data:
+`.snapshots/` (restorable copies of `project.json` and `screens/`, taken by hand and before a big
 save; `xds snapshot`, `xds restore`) and `cache/targets/<preset>/` (the source reflowed to another
 format, rebuilt on demand by `xds export --format`; see
 [design rules §1.4](./design-rules.md#14-xds-reflow)).
 
-A project directory may also contain a `sources/` folder (`.blend` files, original `.dae`/`.gltf`
+A project directory may also contain a `sources/` folder (`.blend` files, original `.gltf`
 exports, reference images). The app ignores it: it is not validated, not hashed and never read.
 
 ---
@@ -66,7 +67,7 @@ were dropped or renamed (see §6).
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `schemaVersion` | `3` | integer; bumped by every migration step |
+| `schemaVersion` | `4` | integer; bumped by every migration step |
 | `id` | `string` | non-empty, `[a-z0-9-]+` |
 | `name` | `string` | non-empty |
 | `description` | `string` | default `""` |
@@ -78,8 +79,9 @@ were dropped or renamed (see §6).
 | `screens` | `Screen[]` | UI mockups shown on device screens (§2.10) |
 | `materials` | `Material[]` | for primitive 3D shapes only |
 | `objects` | `SceneObject[]` | the shared 3D catalog |
-| `layerOrder` | `Layer[]` | the composition stack, back → front, a permutation of the four layers; default `["ground","render","image","type"]` |
+| `backdrop` | `Backdrop` | what the scene stands in front of (§2.8a); each slide may override fields |
 | `lighting` | `Lighting?` | project default; each slide may override fields |
+| `render` | `RenderSettings?` | the final scene render's quality: `{ samples?: number /* 128 */; denoise?: boolean /* true */ }` |
 | `rules` | `RuleOverrides?` | per-project changes to audit thresholds (see [design rules](./design-rules.md)) |
 | `master` | `Master?` | nodes every slide shows (§2.11) |
 | `slides` | `Slide[]` | min 1; **array order is slide order** |
@@ -87,7 +89,9 @@ were dropped or renamed (see §6).
 Removed in v2: `canvas` (merged into `format`), `publishTarget` (now `format`), `layout` tokens
 (now derived from `format`, see [design rules §1](./design-rules.md#1-numbers-derived-from-the-format)),
 `scene` link, and the separate `scene-data.json` (its `objects` and `materials` now live here, and
-lights and camera became `lighting` and `Slide.camera`).
+lights and camera became `lighting` and `Slide.camera`). Removed in v4: the ground layer and its
+`designs/`, `layerOrder` (the order is fixed: the scene, images, type), `Lighting.shadow`
+(shadows are real) and `TypeData.stack` (it is `layout.stack`).
 
 ### 2.1 `Format`
 
@@ -147,11 +151,12 @@ path starting with `xds:` (`xds:models/iphone-17-pro/model.glb`,
 which projects reference instead of copying (see
 [agent guide §3.0](./agent-guide.md#30-library-models-devices-that-ship-with-xds) and
 [§2.1](./agent-guide.md#21-the-brand-logo)). A `model` asset is always a
-binary glTF 2.0 file (`.glb`), the one 3D format the app loads. `xds model add` accepts `.glb`,
-`.gltf` (with its `.bin` and textures) and `.dae` (Collada), and converts the last two to `.glb` on
-import (see [agent guide §3.3](./agent-guide.md#33-wiring-it-into-the-project)). The original file is
-kept in `sources/` for reference. Fonts are files on disk rather than a network stylesheet, so a headless
-render is deterministic and works offline. Like the device models, they live with xds, not in each
+binary glTF 2.0 file (`.glb`), the one 3D format the scene renderer loads. `xds model add` accepts
+`.glb` and `.gltf` (with its `.bin` and textures), and converts the second to `.glb` on import (see
+[agent guide §3.3](./agent-guide.md#33-wiring-it-into-the-project)); Collada (`.dae`) is not
+accepted, since Blender 5 dropped it. The original file is kept in `sources/` for reference.
+Fonts are files on disk rather than a network stylesheet, so a headless render is deterministic
+and works offline. Like the device models, they live with xds, not in each
 project: `xds fonts fetch PROJECT FAMILY` downloads a Fontshare family once into the font library
 (`xds/library/fonts/<Family>/`, not committed; re-fetched on demand) and registers its styles with
 `xds:fonts/<Family>/<file>` paths. Every later project that uses the family reuses the same files
@@ -166,6 +171,7 @@ project's fonts into its own `fonts/` folder when it has to travel without xds. 
   id: string;                        // unique
   name: string;
   lighting?: Partial<Lighting>;      // overrides project.lighting field by field
+  backdrop?: Partial<Backdrop>;      // overrides project.backdrop field by field
   camera?: Camera;                   // absent → auto-framed (see lighting doc)
   nodes: Node[];                     // this slide's content, all layers
   exceptions?: Exception[];          // waived slide-level (composition) rules, see design-rules §7
@@ -174,23 +180,19 @@ project's fonts into its own `fonts/` folder when it has to travel without xds. 
 }
 ```
 
-There is **no page color** (removed in v3). The ground layer paints the canvas: a slide's first
-full-canvas ground node (box 0/0/100/100, unrotated, opaque, not hidden) is its background, and a
-plain color is the `solid` design. New slides start with a copy of the previous slide's
-background, and the audit reports `UNCOVERED_CANVAS` (error) for a slide without one. Two answers
-to "what is behind everything" used to disagree silently: a full-canvas design hid the page color
-that the editor still showed as the slide's "Background".
+There is **no page color and no background node**: the backdrop (§2.8a) is part of the scene and
+paints every pixel behind it. A new slide copies the previous slide's backdrop override.
 
 Nodes are **nested under their slide**. Within one layer, array order is z-order (later is in
-front); layers stack by `project.layerOrder`. No ordering rule spans layers, so appending a node
-anywhere in `nodes` is always valid.
+front); the layers always stack scene → images → type. No ordering rule spans layers, so
+appending a node anywhere in `nodes` is always valid.
 
 ### 2.5 `Node`: the editable unit
 
 A node is a discriminated union on `layer`.
 
 ```ts
-// Shared by the three 2D layers
+// Shared by the 2D layers
 Box = {
   x: number; y: number;      // percent of format, origin top-left, y down
   w: number; h: number;      // percent, > 0
@@ -199,9 +201,6 @@ Box = {
 };
 
 Exception = { rule: string; reason: string };   // see design-rules §7; reason must be non-empty
-
-GroundNode = { id; name; layer: "ground"; box: Box; hidden?: boolean; exceptions?: Exception[];
-               data: { design: string; variant?: string; values?: Record<string, string|number|boolean> } };
 
 ImageNode  = { id; name; layer: "image";  box: Box; hidden?: boolean; exceptions?: Exception[];
                data: { asset: string; fit?: "cover" | "contain" | "fill" } };
@@ -228,11 +227,8 @@ PartPose = {
 };
 ```
 
-A render node has **no 2D box**: the 3D layer always covers the whole slide, and the object's
-screen position comes from its pose and the camera.
-
-**Ground data** binds to an authored SVG design, `designs/<design>.svg` (see §4). A missing file
-is `UNKNOWN_DESIGN`.
+A render node has **no 2D box**: the scene always covers the whole slide, and the object's
+screen position comes from its pose and the camera (or its `place`).
 
 **Image data**: `asset` must name an asset of kind `image` or `svg` (`UNKNOWN_ASSET`).
 
@@ -250,15 +246,13 @@ TypeData = {
   group?: string;          // blocks that belong together (e.g. headline + subhead); the spacing rules use it
   decorative?: boolean;    // graphic lettering: exempt from size/legibility/reading rules, not from collisions
   wrap?: "normal" | "balance" | "pretty";  // overrides the role's; balance: even lines, pretty: no lone last word
-  stack?: Stack;           // older files: the same as `layout.stack` (§2.5a), still read
   // scale, skew, fill, stroke, extrude, repeat, plate, fitWidth: §2.5d
 };
 ```
 
 **Stacked text** is one of the layout relations (§2.5a): `layout.stack` places the block a gap
 in `u` below, above, right of or left of another block, ink to ink, and the block follows that
-block wherever it wraps. Older files carry the stack as `data.stack`; it is read the same way and
-the editor edits it in place.
+block wherever it wraps. (v3 files could carry it as `data.stack`; `xds migrate` moves it.)
 
 **Effective type style** (the editor and the audit use the same order, and the audit reads it from
 the browser rather than recomputing it): node override → `brand.typography[role]` → the
@@ -287,17 +281,18 @@ limits and the clips, so an agent knows what can move.
 ### 2.5a `Layout`: relations that resolve to a box
 
 Every 2D node may carry a `layout` next to its `box`. A relation never replaces the box: the
-layout resolves to numbers, the editor keeps `box` equal to them (as it does for stacks), and
-the renderer, the audit and the handles read plain boxes. Dragging a related node edits the
-relation's offset or gap; **Free** in the inspector (`detachLayout`) drops the relation and leaves
-the box where it is. Pins and stacks are what make a layout survive a format change: a margin
-line re-resolves in every format.
+layout resolves to numbers, the editor keeps `box` equal to them, and the renderer, the audit and
+the handles read plain boxes. Attaching in the editor measures the relation from where the block
+already is, so nothing moves (`@xds/editor-core` `relations.ts`: `pinHere`, `stackHere`,
+`alignHere`); dragging a related node edits the relation's offset or gap (`followEdit`); detaching
+drops one relation and leaves the box where it is. Pins and stacks are what make a layout survive
+a format change: a margin line re-resolves in every format.
 
 ```ts
 Layout = {
   pin?: { left?: Pin; right?: Pin; top?: Pin; bottom?: Pin; cx?: Pin; cy?: Pin };
   align?: AlignTo[];          // at most one per axis
-  stack?: Stack;              // the same as TypeData.stack (which stays valid), for every 2D node
+  stack?: Stack;
   fit?: "text";               // type: box.h follows the laid-out text
   group?: string;             // a flow group on this slide (§2.5b)
 };
@@ -326,7 +321,7 @@ Group = { direction?: "column" | "row"; gap?: number /* u */; align?: "start" | 
 ```
 
 A slide declares groups in `Slide.groups`; a node joins one with `layout.group`. Members are laid
-out in order (background, 2D, then text nodes, each in z-order) along the direction with `gap`
+out in order (2D, then text nodes, each in z-order) along the direction with `gap`
 between their ink (text) or boxes, cross-aligned by `align`, inside a box that `pin` places like a
 node's pins (both edges of an axis size it); `padding` insets the members in that box. Unpinned,
 the box is the union of the members' boxes, so the group packs where it is and `padding` is
@@ -334,8 +329,9 @@ ignored. The group decides both axes of a member: its own stack or align is over
 `fit: "text"` still applies before packing, and sizes are kept (nothing stretches). A headline,
 a subhead and a call to action in a column stay a column in every format, or flip to a row in a
 landscape variant. Deleting the last member deletes the group; a pasted member keeps its group
-only where the target slide declares it. The spacing rules read `layout.group` first and
-`TypeData.group` (the older tag) second.
+only where the target slide declares it. In the editor a group selects as one unit (a click on a
+member selects them all; a double-click works on one). The spacing rules read `layout.group`
+first and `TypeData.group` (the older tag) second.
 
 ### 2.5c `variants`: per-orientation overrides
 
@@ -421,7 +417,7 @@ treatment and ornament against it.
 ```
 
 This is the one 3D transform vocabulary. Y is up, the floor is `y = 0`, and +Z faces the
-default camera.
+default camera (the glTF convention; the scene renderer converts to Blender's Z-up space).
 
 ### 2.7 `SceneObject` and `Material`
 
@@ -440,7 +436,9 @@ Material = { id: string; name: string; color: string /* "#rrggbb" */; metalness:
 
 Models are expected to follow the [model conventions](./agent-guide.md#3-bringing-in-a-3d-model):
 meters, Y-up, origin at the bottom center. The app never rescales a model. Lighting and the
-auto-camera adapt to its bounds instead.
+auto-camera adapt to its bounds instead. Primitives are built by the renderer with the same
+convention (standing on their origin); a material is a Principled BSDF with the color, metalness
+and roughness.
 
 ### 2.8 `Lighting`
 
@@ -449,15 +447,30 @@ auto-camera adapt to its bounds instead.
   look: "softbox" | "contrast" | "rim" | "bright";   // default "softbox"
   angle: number;        // 0..360, key light yaw around the subject; default 35
   elevation: number;    // 0..80 degrees above the horizon; default 30
-  shadow: "contact" | "soft" | "none";               // default "contact"
   brightness: number;   // -1..+1 stops; default 0
   tint?: string;        // brand color token for colored reflections; default neutral
 }
 ```
 
-The complete description of a slide's light is these six fields. There are no light lists to edit
-and no stored derived rig. [Lighting and backgrounds](./lighting-and-backgrounds.md) explains how
-the rig is built from them.
+The complete description of a slide's light is these five fields. There are no light lists to
+edit and no stored derived rig; shadows come from the rig itself. [Lighting and
+backdrops](./lighting-and-backdrops.md) explains how the rig is built from them.
+
+### 2.8a `Backdrop`
+
+```ts
+{
+  kind: "solid" | "sweep";   // default "solid"
+  color: string;             // a brand token or "#rrggbb": the flat color, or a sweep's wall
+  floor?: string;            // sweep: the floor's color; default the wall's
+  shadow?: boolean;          // solid: the products' shadows on it; default true
+}
+```
+
+What the scene stands in front of, rendered with it ([lighting and
+backdrops §4](./lighting-and-backdrops.md#4-backdrops)). `project.backdrop` is required;
+`Slide.backdrop` overrides it field by field. The gate reports `UNKNOWN_COLOR` for a color that
+is neither a token nor a hex.
 
 ### 2.9 `Camera`
 
@@ -472,11 +485,11 @@ Camera =
 ```
 
 The camera is per slide. When absent, the slide uses `frame` with every default, which centers
-the product in the frame. See [lighting and backgrounds §2](./lighting-and-backgrounds.md#2-framing-the-auto-camera).
+the product in the frame. See [lighting and backdrops §3](./lighting-and-backdrops.md#3-framing-the-auto-camera).
 
 A render node with `place` is left out of that framing: after the camera is set, the object is
 scaled and moved so its projected bounds are centered at (`x`, `y`)% with a height of `height`% of
-the canvas ([lighting and backgrounds §2](./lighting-and-backgrounds.md#2-framing-the-auto-camera)). Its pose's
+the canvas ([lighting and backdrops §3](./lighting-and-backdrops.md#3-framing-the-auto-camera)). Its pose's
 rotation still applies; its position and scale are replaced.
 
 ### 2.10 `Screen`: UI shown on a device
@@ -500,10 +513,11 @@ turned 90° onto the portrait screen mesh, the aspect check compares the swapped
 gets `data-orientation="landscape"` on `<html>`.
 
 A screen is a UI mockup that is applied as a texture to a device model's screen mesh. The page is
-rendered to PNG by the same headless browser at `width × height × scale`. In 3D it is drawn
-**unlit and not tone-mapped** (`MeshBasicMaterial`, `toneMapped: false`), so UI colors stay exactly
-as designed while the device body is lit by the studio rig. The device's own glass mesh, if any,
-stays on top to give real reflections.
+rendered to PNG by the headless browser at `width × height × scale` (`cache/screens/`, keyed by the
+screen's own files and the project's fonts). In the scene it is drawn as **emission**, through the
+inverse of the view transform, so UI colors come out as designed while the device body is lit by
+the studio rig ([lighting and backdrops §2.3](./lighting-and-backdrops.md#23-what-to-expect)). The
+device's own glass mesh, if any, stays on top to give real reflections.
 
 A render node connects them: `"screens": { "Screen": "app-home" }` puts screen `app-home` on the
 model's mesh named `Screen`. One model can have several screens (`"Screen"`, `"CoverScreen"`), and
@@ -516,14 +530,13 @@ two slides can show different screens on the same device. See the
 project.master?: { nodes: Node[] }
 ```
 
-Master nodes (a background, the logo, a footer) render on every slide, behind the slide's own
+Master nodes (the logo, a footer, a frame) render on every slide, behind the slide's own
 nodes of the same layer, and are edited once: the editor selects them on any slide and writes the
 change to the master. A slide leaves them off with `master: false` or lists the ids to leave off.
 Their ids are project-unique like any node's; `effective_nodes(slide)` (Python) and
 `effectiveNodes(project, slide)` (editor-core) give what a slide draws, and the gate, the audit
 and the measurement read that. A master node's relations may only name other master nodes;
-a slide node's only slide nodes. A master full-canvas background counts for `UNCOVERED_CANVAS`,
-and a new slide copies no background while one exists. 3D nodes stay per slide.
+a slide node's only slide nodes. 3D nodes stay per slide.
 
 ---
 
@@ -538,6 +551,7 @@ erDiagram
   PROJECT ||--o{ MATERIAL : contains
   PROJECT ||--o{ SCENE_OBJECT : "3D catalog"
   PROJECT ||--o| LIGHTING : "default"
+  PROJECT ||--|| BACKDROP : "default"
   PROJECT ||--|{ SLIDE : "ordered"
 
   BRAND ||--|{ COLOR_TOKEN : contains
@@ -545,16 +559,15 @@ erDiagram
   TYPE_ROLE }o--|| FONT_FILE : "font"
 
   SLIDE ||--o| LIGHTING : "override"
+  SLIDE ||--o| BACKDROP : "override"
   SLIDE ||--o| CAMERA : "override"
   SLIDE ||--o{ NODE : "nodes[]"
 
-  NODE ||--o| GROUND_DATA : "layer=ground"
   NODE ||--o| IMAGE_DATA : "layer=image"
   NODE ||--o| TYPE_DATA : "layer=type"
   NODE ||--o| RENDER_DATA : "layer=render"
   NODE ||--o{ EXCEPTION : "waived rules"
 
-  GROUND_DATA }o--|| DESIGN_FILE : "design"
   IMAGE_DATA }o--|| ASSET : "asset (image|svg)"
   TYPE_DATA }o--|| TYPE_ROLE : "role"
   RENDER_DATA }o--|| SCENE_OBJECT : "object"
@@ -566,69 +579,43 @@ erDiagram
   SCENE_OBJECT ||--|| POSE : "default pose"
   SCENE_OBJECT }o--o| ASSET : "asset (model)"
   SCENE_OBJECT }o--o| MATERIAL : "material"
-
-  DESIGN_FILE {
-    string id "designs/<id>.svg"
-  }
 ```
 
 ---
 
-## 4. Designs: `designs/<id>.svg`
+## 4. Designs (removed)
 
-A design is one SVG file that holds both the artwork and its knob manifest, in a
-`<metadata id="xds-design">` element containing JSON:
-
-```ts
-DesignManifest = {
-  name?: string;
-  params: {
-    name: string;
-    type: "number" | "color" | "select" | "boolean" | "text";
-    label?: string;
-    default: string | number | boolean;
-    min?: number; max?: number; step?: number;   // number
-    options?: string[];                          // select
-  }[];
-  variants?: { name: string; values: Record<string, string | number | boolean> }[];
-}
-```
-
-The artwork uses `{{ … }}` placeholders and `data-xds-repeat` / `data-xds-count` loops. The
-expression language and the context variables (`width`, `height`, `subject.*`, color
-functions) are described in [lighting and backgrounds §3](./lighting-and-backgrounds.md#3-backgrounds-ground-designs).
-
-Designs are **checked, not opaque**. `xds/designs.py` parses the manifest with Pydantic, and
-the gate reports `DESIGN_INVALID` (bad manifest JSON), `DESIGN_UNKNOWN_PARAM` (a placeholder or a
-node's `values` key names no param), `DESIGN_BAD_EXPRESSION` (a placeholder that does not parse)
-and `DESIGN_VALUE_TYPE` (a value of the wrong type or out of range). The browser still evaluates
-the expressions. The gate only checks that they parse and reference known names, so mistakes
-surface at `xds check` and not as a broken render.
+v3 drew backgrounds from SVG designs in `designs/`. v4 has none: the backdrop is part of the
+rendered scene (§2.8a). `xds migrate` carries each slide's background color over and keeps the
+design files in its backup.
 
 ---
 
 ## 5. Derived artifacts
 
-All derived files live under `cache/<hash>/`, where `<hash>` is the current source hash. Changing
-any source file changes the hash, so stale results are never read. They are simply in a different
-folder.
+Slide renders and the audit live under `cache/<hash>/`, where `<hash>` is the current source hash.
+Changing any source file changes the hash, so stale results are never read. They are simply in a
+different folder. Scene renders and device screens are keyed by what they depend on (the scene
+key, a screen's own files), so they survive edits elsewhere.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
+| `cache/scene/<key>.png` | the scene renderer (Blender) | a slide's scene: backdrop and products, at `format` size (a preview smaller); transparent behind products on a `solid` backdrop |
+| `cache/scene/<key>.json` | the scene renderer | `SceneMeta`: engine, seconds, the camera, each render node's canvas bounds and hull, the floor line |
+| `cache/screens/<screenId>-<key>.png` | `xds screen render`, the scene | a screen rendered at `width × height × scale`, used as a texture |
 | `cache/<hash>/slides/<n>-<slideId>.png` | `xds render` / audit / export | the final composite at `format` size |
-| `cache/<hash>/screens/<screenId>.png` | render page | a screen rendered at `width × height × scale`, used as a texture |
 | `cache/<hash>/contact-sheet.png` | `xds render` | all slides on one sheet (for a quick look by a person or a multimodal agent) |
 | `cache/<hash>/measure/<slideId>.json` | render page | the geometry the audit reads (see §5.1) |
-| `cache/<hash>/masks/<slideId>-<layer>.png` | render page | each layer's alpha, drawn alone without shadows |
-| `cache/<hash>/background/<slideId>.png` | render page | every layer except type, for contrast sampling |
+| `cache/<hash>/masks/<slideId>-<layer>.png` | render page | the image and type layers' alpha, each drawn alone |
+| `cache/<hash>/background/<slideId>.png` | render page | the scene and the images without the type, for contrast sampling |
 | `cache/<hash>/audit.json` | `xds audit` | `AuditReport` (see [design rules §6](./design-rules.md#6-the-report)) |
 | `cache/<hash>/annotated/<n>-<slideId>.png` | `xds audit` | the slide with every diagnostic drawn on it |
 | `export/<YYYYMMDD-HHMMSS>/<n>-<slideId>.png` | `xds export` | the deliverables |
 | `export/<stamp>/<projectId>.pdf` | `xds export --pdf` | instead of the PNGs: every slide in order, one page each at the slide's pixel size (a LinkedIn carousel document) |
 | `export/<stamp>/export.json` | `xds export` | `{ sourceHash, format, files[] (the PNGs, or the PDF), audit: {errors, warnings}, forced, sourceFormat? }` |
 | `export/<stamp>-<preset>/` | `xds export --format PRESET` | the deck exported as a target: the source reflowed to that preset; `sourceFormat` names the source's format |
-| `cache/targets/<preset>/` | `xds render` / `audit` / `export` `--format` | a target project: the reflowed `project.json`, `target.json`, and the source's `designs/`, `screens/`, `assets/` and `fonts/` mirrored by hard link; rebuilt when the source changes |
-| `.snapshots/<stamp>[-label]/` | `xds snapshot`, a big save, `xds restore` | a copy of `project.json`, `designs/` and `screens/` with a `snapshot.json` record (not derived: the source as it was) |
+| `cache/targets/<preset>/` | `xds render` / `audit` / `export` `--format` | a target project: the reflowed `project.json`, `target.json`, and the source's `screens/`, `assets/` and `fonts/` mirrored by hard link; rebuilt when the source changes |
+| `.snapshots/<stamp>[-label]/` | `xds snapshot`, a big save, `xds restore` | a copy of `project.json` and `screens/` with a `snapshot.json` record (not derived: the source as it was; an older one may hold `designs/` too, restored with it) |
 
 `xds clean PROJECT` deletes `cache/`. Snapshots are kept until deleted (the twenty newest
 automatic ones; labelled ones for good).
@@ -649,17 +636,17 @@ automatic ones; labelled ones for good).
     contentHeight?: number;                       // the laid-out text's height, px (box.h must hold it)
     inkPolygon?: [number, number][];              // treated or rotated text: the ink's corners on the canvas
     treated?: boolean;                            //   (after treatments, skew and rotation); masked by this ∩ alpha
-  }[];
-  subject: { bounds: Rect; coverage: number } | null;   // 3D silhouette, from the 3D layer's alpha
-  layers: Record<Layer, string>;                  // per-layer alpha masks, PNG paths, for masking checks
+  }[];                                            // render nodes: their canvas bounds from the scene meta
+  layers: { image: string; type: string };        // the 2D layers' alpha masks, PNG paths, for masking checks
   backgroundOnly: string;                         // composite without the type layer, for contrast sampling
 }
 Rect = { x: number; y: number; w: number; h: number };
 ```
 
 The browser lays out the text, so the browser measures it. The audit never estimates text
-geometry in Python. `xds measure` asks the same page for a text-only `SlideMeasure`
-(`/render?slide=<id>&layers=type`: only the type layer is mounted, so no `subject`, `screens`,
+geometry in Python. Where each product landed comes from the scene renderer's meta, the same
+numbers the editor picks objects with. `xds measure` asks the same page for a text-only
+`SlideMeasure` (`/render?slide=<id>&layers=type`: only the type layer is mounted, so no scene,
 `layers` or `backgroundOnly`) and is not cached.
 
 ---
@@ -684,8 +671,17 @@ geometry in Python. `xds measure` asks the same page for a text-only `SlideMeasu
    `project-scene.py`, and v1's `AGENTS.md`) into the backup folder, writing the current `AGENTS.md`.
    **v2 → v3** (`m0003_ground_paints_canvas.py`) removes `Slide.background`: a slide whose ground
    already covers the canvas drops it (it was never visible); any other slide gets a `solid`
-   ground node in that color at the back (and `designs/solid.svg` if the project has none), so
-   it looks exactly as before.
+   ground node in that color at the back, so it looks exactly as before.
+   **v3 → v4** (`m0004_scene_paints_backdrop.py`): the scene renderer draws the backdrop. Each
+   slide's background (its back full-canvas ground node, else the master's) becomes its backdrop:
+   the design's color param named like a wall or base (`wall`, `base…`, `bg`, `background…`,
+   `sky…`, `ash…`, `color`), else its first color param, with the node's value over the default;
+   the `sweep` and `spotlight` starters become a `sweep`, the rest `solid`. The most common becomes
+   `project.backdrop`, the others slide overrides, and the report names every slide whose
+   designed background (a pattern, a glow) became plain. Ground nodes go (and relations to them,
+   and groups left empty), `layerOrder` and `lighting.shadow` go (`shadow: "none"` becomes
+   `backdrop.shadow: false`), `data.stack` moves to `layout.stack`, and `designs/` moves into the
+   backup. A project with no background color at all is left unwritten (`MIGRATION_UNRESOLVED`).
 2. **Conform pass** (`xds/migrate/conform.py`), which runs after every migration and also on its own
    (`xds migrate --conform`). It walks the document against the current models and, to the best
    of its ability:
@@ -716,8 +712,9 @@ A zustand store with the `zundo` middleware for undo and redo, split into slices
 
 | Slice | Holds |
 | --- | --- |
-| `document` | `project`, `designs`, `baseHash` (hash of the last loaded/saved file), `dirty` |
-| `selection` | `mode`, `activeSlideId`, `selectedIds: string[]` (multi-select, within one layer), `transformMode`, `transformSpace`, `clipboard` (copied nodes of one layer, or a copied slide; editor-only, cleared when another project opens) |
+| `document` | `project`, `baseHash` (hash of the last loaded/saved file), `dirty` |
+| `selection` | `mode`, `activeSlideId`, `selectedIds: string[]` (multi-select, within one layer), `transformMode` (what dragging a 3D object does: move, turn, size), `clipboard` (copied nodes of one layer, or a copied slide; editor-only, cleared when another project opens) |
+| `scenes` | per slide: the newest scene picture (URL, `SceneMeta`, quality, and the scene signature it was rendered for), what is rendering, the final's progress, an error (`store/scene.ts`; never saved, not in undo) |
 | `view` | `zoom`, `snap`, `showGuides`, `hiddenLayers` (layers switched off on the canvas while editing; never saved), `inspectorTab`, `commandPaletteOpen` |
 | `audit` | the latest `AuditReport`, `auditing`, `liveFindings` (the live rules' preview for the active slide, design-rules §2.1; never saved, not in undo) |
 | `jobs` | running/finished exports with their progress lines |
@@ -725,21 +722,24 @@ A zustand store with the `zundo` middleware for undo and redo, split into slices
 Undo history covers `document.project` only. `dirty` is `project !== savedProject`.
 `layout` holds where the active slide's related nodes landed (pins, aligns, stacks, fit, flow
 groups: every decided box field, with the line, anchor edge, stack base or group box that decided
-it), as the stage reports
-it; it is view state (never saved, not in undo). When it changes, the decided fields of those nodes'
+it), as the stage reports it, and `ink` each text block's measured ink, so attaching measures
+from what is drawn; both are view state (never saved, not in undo). When it changes, the decided fields of those nodes'
 `box` are updated in `project` and `savedProject` alike (`syncLayout`), without an undo step and
 without making the document dirty. `fitted` holds the sizes `fitWidth` chose for the active
 slide's text blocks, the same way (view state, for the inspector only). There is no
 per-path pending-edit ledger and no three-way rebase (see [dataflow §2](./dataflow.md#2-input-an-agent-editing-files)): the file on disk is the
 truth, and an outside change simply reloads.
 
-### 7.2 Live Three.js graph
+### 7.2 The scene loop
 
-Real `Object3D`s reconciled from `objects` and the active slide's render nodes. The mapping is:
+There is no 3D engine in the editor. `store/scene.ts` watches the document: when the active
+slide's **scene signature** changes (everything the scene depends on: the format size, its
+backdrop and light, its camera, its visible render nodes and the objects, assets, materials and
+screens they use), it asks `POST /api/scene` for an EEVEE preview at once (one request in flight,
+always for the newest state) and, once the document has been still for 450 ms and no gesture is
+running, for the Cycles final. Each answer is kept per slide and shown at once; a preview never
+replaces the final of the same state. Text and 2D edits change no signature and ask for nothing.
 
-```text
-SceneObject.id  ↔  Object3D.userData.objectId  ↔  the active slide's RenderNode (data.object)
-```
-
-A completed gesture writes only the active slide's `RenderNode.data.pose`. Selection, hover and
-helper geometry are never serialized.
+A completed gesture writes the numbers it changed (`camera`, `place`, `pose.rotation`,
+`lighting`) as one undo step; picking and outlines read the hulls in the latest picture's
+`SceneMeta`. Selection and hover are never serialized.

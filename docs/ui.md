@@ -45,7 +45,7 @@ The UI is dense and dark on purpose: the slide is the only bright thing on scree
 
 ## 3. List rows: `ListRow`
 
-Every side-panel list (Layers, the Text / 2D / Background node lists, the 3D objects) is made of
+Every side-panel list (Layers, the Text / 2D node lists, the Scene objects) is made of
 `ListRow`s, so they all look and behave the same:
 
 ```text
@@ -63,7 +63,10 @@ Every side-panel list (Layers, the Text / 2D / Background node lists, the 3D obj
 - **Actions** are `IconButton`s, `size={12}`. An action that is switched on (hidden, locked)
   uses `active`. Every action calls `stopPropagation()` so it doesn't also select the row.
 - `NodeRow` is `ListRow` for a slide node, with the standard **hide** (saved, `hidden` in the
-  file) and **lock** (editor only) actions.
+  file) and **lock** (editor only) actions, a **link** icon when the block is attached to
+  something (its tooltip lists the relations as sentences), and `nested` for a flow group's
+  member. A group's own row (`className="group-row"`) has a fold button, the direction icon, the
+  member count, and **Ungroup**; clicking it selects every member.
 
 ## 4. Buttons
 
@@ -71,7 +74,7 @@ Every side-panel list (Layers, the Text / 2D / Background node lists, the 3D obj
 | --- | --- |
 | `.btn` (`.small`, `.primary`, `.danger`, `.ghost`, `.block`) | text buttons; one `.primary` per area at most |
 | `IconButton` | a 24 px square icon button with a `title` (also its accessible name); `active` for a toggled-on state |
-| `Segmented` | a few mutually exclusive options shown at once (Fit, Align, Shadow) |
+| `Segmented` | a few mutually exclusive options shown at once (Fit, Align, a backdrop's kind, the Scene tools) |
 | `Menu` + `MenuItem` | an action menu from a trigger button (**+ Add model…**); `.menu-label` and `.menu-sep` group items |
 | `.link-btn` | an inline text action in a header (rare) |
 
@@ -122,12 +125,31 @@ One component for every pick-one-of-many, including brand colors (`ColorTokenSel
 | `Checkbox` | booleans; shows an indeterminate state for mixed selections |
 | `MIXED` + `shared()` | a field shown for several selected items: `shared(items, get)` returns the common value or `MIXED` |
 
+### 5.4 Composite controls
+
+| Component | Use |
+| --- | --- |
+| `LightingControls` | a slide's or the project's light: look thumbnails, the angle dial, elevation, brightness, tint; overridden fields marked |
+| `BackdropControls` | a backdrop: kind (`Segmented`), the color (a `Select` of brand colors, plus a `#rrggbb` already in the file), a sweep's floor, a solid's shadow |
+| The pin diagram (`LayoutInspector`) | a box with four edge bars and two center bars; a click pins that edge to its nearest format line where it is (or unpins it); pinned bars are `--accent` |
+| A relation row (`LayoutInspector`) | an icon, the relation as a sentence, its line (pins), its gap or offset (a `NumberField` in u), and an unlink `IconButton` |
+
+## 5a. Canvas pieces
+
+| Piece | What it is |
+| --- | --- |
+| `.knob` (Overlay2D) | the four connector knobs just outside a selected block's edges; dragging one draws a dashed wire, highlights the target (a block, or a format line in `--ok`) and labels the relation it makes |
+| `.rel-chip` (RelationsOverlay) | a small pill on each relation line of the selected block: its gap, line or edge, and a × that detaches it; stops pointer events from reaching the canvas |
+| `.scene-outlines` (Overlay3D) | an object's convex hull from the scene meta: thin on hover, `--accent` when selected, dashed with a faint fill (the *ghost*) while a drag waits for its preview |
+| `.scene-status` | the scene picture's state at the canvas's bottom-left: quiet when final, amber-bordered when the picture is older than the document, a progress bar while Cycles samples |
+
 ---
 
 ## 6. Conventions
 
-- **Edits are undoable, one step per gesture.** A drag (scrub, gizmo, canvas move) is one undo
-  step: wrap it in `beginGesture()` / `endGesture()`. A typed value is one step on commit.
+- **Edits are undoable, one step per gesture.** A drag (scrub, a canvas move, a Scene drag) is
+  one undo step: wrap it in `beginGesture()` / `endGesture()`. A typed value is one step on commit.
+  A gesture also tells the scene loop to keep to previews until it ends.
 - **View settings are not saved.** Zoom, guides, audit regions, snap, hidden layers and locks live in the store,
   outside undo, and never reach `project.json`. Say so in the control's `title`.
 - **Read-only** (a project with structural errors) disables every editing control: pass
@@ -137,7 +159,9 @@ One component for every pick-one-of-many, including brand colors (`ColorTokenSel
   fields equal to the resolved values (`syncLayout`, no undo step, not dirty), so the canvas
   handles, snapping and the Transform fields need no special case. An edit that moves or resizes
   such a node is turned into the knob that controls it (the stack `gap`, a pin or align `offset`)
-  in the store's `commit`, never in the component; a field the layout sizes snaps back. The
-  **Free** actions in the Layout section (`detachLayout`) drop a relation and leave the box.
+  in the store's `commit` (`@xds/editor-core` `followEdit`), never in the component; a field the
+  layout sizes snaps back. Attaching goes through `attach(id, relation)` with a relation measured
+  where the block is (`pinHere`, `stackHere`, `alignHere`), detaching through `detach(id,
+  relation)`, which leaves the box.
 - **Every UI change updates [human interaction](./human-interaction.md)** (where it is on screen) and,
   for a new or changed building block, this page (how it is built).

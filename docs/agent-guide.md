@@ -16,10 +16,10 @@ editor. Everything here goes through files and the `xds` CLI. Every command take
 xds guide PROJECT --json      know the numbers for this format before designing
 xds layout list --json        start a slide from a layout written in relations (no coordinates)
 xds layout apply PROJECT ID --mode new|fill|replace --json
-edit project.json             (and designs/*.svg, assets/)
-xds check PROJECT --json      fast: schema, references, design manifests; no browser
-xds measure PROJECT --json    seconds: real line breaks, heights and stacks, text-only rules; no 3D
-xds audit PROJECT --json      render + measure + rules → findings with fixes
+edit project.json             (and screens/, assets/)
+xds check PROJECT --json      fast: schema, references, models; no browser, no Blender
+xds measure PROJECT --json    seconds: real line breaks, heights and stacks, text-only rules; no scene
+xds audit PROJECT --json      render (scenes in Blender, cached) + measure + rules → findings with fixes
   look at cache/<hash>/annotated/*.png and contact-sheet.png
 xds fix PROJECT --json        apply the findings' structured fixes (`edits`); then read what is left
   apply each remaining finding's `fix` by hand, or record a deliberate exception with a reason
@@ -55,10 +55,11 @@ Rules of the road:
   can't miss the margin by a pixel. Check wrapping with `xds measure` before rendering: a wide
   display face wraps earlier than it looks.
 - One message per slide: one top-level text block, one subject.
-- A clean audit is not a realistic product. The product checks catch clipped highlights,
-  crushed shadows and a lost silhouette; a flat, washed-out or plastic-looking product passes.
-  Judge the 3D by eye against a photo of the real one, and when tuning its look render one slide
-  at a time (`xds render PROJECT --slide s2 --json`), one knob per render.
+- The audit doesn't judge the product: its light, materials and separation from the backdrop are
+  for the eye. Judge the 3D against a photo of the real one, and when tuning its look render one
+  slide at a time (`xds render PROJECT --slide s2 --json`), one knob per render. A scene renders
+  in Blender (about 10 s for a product on Apple silicon) and is cached by what it depends on, so
+  text and 2D edits re-render nothing.
 - Ask what the product is made of (metal, plastic, 3D print, rubber, glass, and their colors)
   before setting materials, ideally with a photo. A marketing render may show a different product.
 - Don't write exceptions to make the audit pass. An exception needs a real artistic reason,
@@ -184,7 +185,7 @@ they can't read this guide. Only the two `full-logomark` files are listed in `br
 ## 3. Bringing in a 3D model
 
 The app knows nothing about Blender. At runtime it loads only **binary glTF (`.glb`)** files.
-`xds model add` also accepts `.gltf` and `.dae` and converts them to `.glb` on import (§3.3).
+`xds model add` also accepts `.gltf` and converts it to `.glb` on import (§3.3).
 Blender is just one convenient way to make models. This section is the contract between the
 modeling tool and the app.
 
@@ -219,9 +220,9 @@ moving parts, and compresses it. New library models go through the same script.
 
 | Convention | Why |
 | --- | --- |
-| **Real-world meters** (a 33 cl can is about 0.115 m tall) | the auto-camera and shadows scale with bounds; wrong units still work but trigger a size warning |
+| **Real-world meters** (a 33 cl can is about 0.115 m tall) | the auto-camera and the light rig scale with bounds; wrong units still work but trigger a size warning |
 | **Y-up** on export (Blender's glTF exporter does this by default with `export_yup=True`) | the app's floor is `y = 0` |
-| **Origin at the bottom center**, resting on the floor (Blender: object sits on `z = 0`, origin at its base) | placing the object at `[0,0,0]` stands it on the floor, and the contact shadow touches it |
+| **Origin at the bottom center**, resting on the floor (Blender: object sits on `z = 0`, origin at its base) | placing the object at `[0,0,0]` stands it on the floor, where its shadow and the backdrop's floor are |
 | **Apply all transforms** before export (rotation and scale = identity) | poses in `project.json` start from a clean state |
 | **Principled BSDF materials only**: base color, metallic, roughness, normal, emission, alpha, transmission | these map 1:1 to glTF PBR; procedural node trees do not export and must be **baked** to textures |
 | **Textures packed** into the GLB, ≤ 2048 px | one file, no missing textures |
@@ -231,13 +232,13 @@ moving parts, and compresses it. New library models go through the same script.
 | **Optional joint limits** as custom properties on the part, exported with `export_extras=True`: `xds.limits = {"rotateX": [-110, 0]}` | the gate rejects poses outside the limits (`PART_OUT_OF_RANGE`) |
 | **A device screen is its own mesh named `Screen`** (or `Screen.*`), with UVs filling 0–1 the right way up and the display's aspect ratio | a [screen](#4-device-screens) is mapped onto it as a texture |
 
-**Materials render exactly as exported.** xds only strips lights and cameras from the GLB, so
-the realism has to be in the file:
+**Materials render exactly as exported.** The scene renderer imports the GLB into Blender as it
+is (only lights and cameras are dropped), so the realism has to be in the file:
 
 - `metallic` is **1 for metal, 0 for everything else** (plastic, 3D prints, rubber, silicone).
   In-between values look like neither.
-- **Metal shows only what it reflects**, and it reflects the studio, not the slide
-  ([lighting §1.7](./lighting-and-backgrounds.md#17-what-the-light-does-and-doesnt-do)). Very dark
+- **Metal shows only what it reflects**, and it reflects the studio and the backdrop
+  ([lighting §2.3](./lighting-and-backdrops.md#23-what-to-expect)). Very dark
   metal reads as a flat hole: give black anodized metal a charcoal base color (around linear 0.2)
   with roughness around 0.5.
 - **Black plastic** stays near black (linear around 0.02); a gray base color reads as gray. Its
@@ -287,10 +288,8 @@ This one command:
 0. **converts** the file if needed. It keeps the original in `sources/`:
    - `.gltf` (+ `.bin` + textures) is packed into one `.glb` with `@gltf-transform/cli copy`, which
      changes nothing else;
-   - `.dae` (Collada) is loaded in the headless browser with three's `ColladaLoader`, which applies
-     the file's up-axis and unit, and saved with `GLTFExporter`. Collada's older Phong/Lambert
-     materials are approximated as PBR, and the command reports `MODEL_MATERIALS_APPROXIMATED`. If
-     the result looks wrong, re-export from the source tool as glTF;
+   - `.dae` (Collada) is refused: Blender, the scene renderer, dropped Collada in version 5.
+     Export glTF from the source tool (Blender 4.x still imports `.dae` and exports `.glb`);
 1. **inspects** the GLB (`xds/models3d.py`, standard library only: it reads the GLB header and
    JSON chunk): glTF 2.0, required extensions supported, bounds from the `POSITION` accessors'
    `min`/`max`;
@@ -459,20 +458,21 @@ A mesh counts as a screen when its name, before any `.suffix`, ends in "screen" 
 - **Large and simple beats dense.** On the slide, the phone screen is maybe 25 % of the canvas
   width, so 13 px UI text becomes tiny. Pick a screen whose own content is big (a number the app
   really leads with, a title, few rows) rather than shrinking a dense one; big type is not a
-  license for statement cards. `xds audit`
-  warns with `SCREEN_DETAIL_TOO_SMALL` when the screen's body text ends up below the readable size
-  on the slide.
+  license for statement cards. Check it on the rendered slide: if the body text can't be read
+  there, enlarge the device or simplify the screen.
 - Check it flat first: `xds screen render PROJECT app-home` writes the PNG so you can look at it
   before checking it on the device with `xds audit`.
 
 ---
 
-## 5. Backgrounds
+## 5. Backdrops
 
-Start from a starter design (`xds design add PROJECT sweep`) and set its params on the ground
-node. Use the techniques in [lighting and backgrounds §3](./lighting-and-backgrounds.md#3-backgrounds-ground-designs).
-Designs can follow the product through the `subject.*` variables, so after moving the product
-you do not need to edit the background.
+The products stand in front of the slide's backdrop, rendered with them: `"backdrop": { "kind":
+"solid", "color": "paper" }` (a flat color, exact to the hex, the products' shadows on it) or
+`{ "kind": "sweep", "color": "stone", "floor": "moss" }` (a lit studio paper roll). Set it on the
+project and override fields per slide ([lighting and backdrops §4](./lighting-and-backdrops.md#4-backdrops)).
+The sweep is placed opposite the camera and scaled to the product, so moving the product or the
+camera never needs a backdrop edit.
 
 ---
 

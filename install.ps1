@@ -84,6 +84,12 @@ Say 'Putting the xds command on your PATH'
 Run uv tool install --editable . --force
 uv tool update-shell *> $null
 
+# 5. Blender renders the scenes; it is installed separately (the same lookup xds uses)
+Say 'Looking for Blender (the scene renderer)'
+$blender = uv run python -c 'from xds.render3d import find_blender; print(find_blender())' 2>$null
+$blenderMissing = $LASTEXITCODE -ne 0
+if (-not $blenderMissing) { Write-Host "Found $blender" }
+
 Write-Host @"
 
 XDS is installed in $Dir.
@@ -92,3 +98,11 @@ Open a new PowerShell, then:
   xds init ~\xd-projects\first --name "First" --format instagram-portrait
   xds open ~\xd-projects\first
 "@
+if ($blenderMissing) {
+  Write-Host @"
+
+Blender was not found. XDS renders its 3D scenes with Blender 4.2 or newer:
+  winget install BlenderFoundation.Blender      (or download it from https://www.blender.org/download/)
+If it is somewhere unusual, set XDS_BLENDER to its executable.
+"@
+}

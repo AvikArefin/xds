@@ -5,8 +5,8 @@ XDS includes a set of layout and typography rules as code. They work in two dire
 - **Before designing** (prescriptive): `xds guide PROJECT` prints the numbers for this project's
   format: margins, spacing unit, type size per level, line lengths, safe zones. An agent or a
   person starts from correct values instead of guessing.
-- **After designing** (corrective): `xds audit PROJECT` renders every slide in the real browser,
-  measures what was drawn, and runs every rule. Each finding says what was measured, what was
+- **After designing** (corrective): `xds audit PROJECT` renders every slide (the scene in Blender,
+  the rest in the real browser), measures what was drawn, and runs every rule. Each finding says what was measured, what was
   expected, and the concrete fix.
 
 Before the first number is typed, a slide can start from a [layout](./layouts.md): a composition
@@ -15,7 +15,8 @@ the rules below have little left to catch.
 
 Rules are not a substitute for taste. They catch the mistakes that are almost always mistakes,
 such as overlapping text, unreadable contrast, text under the platform's UI, or two sizes that are
-nearly but not quite the same. They also flag *ambiguity*: things that look accidental rather than
+nearly but not quite the same. They judge type, images, spacing and composition; how the product
+looks (its light, its materials, how it separates from the backdrop) is for the eye. They also flag *ambiguity*: things that look accidental rather than
 deliberate. When breaking a rule *is* the design, record that in the source (§7) and the audit
 respects it.
 
@@ -103,7 +104,7 @@ type         level     default  min  max   line-height  max lines  chars/line
              caption   31       28   35    1.30–1.60    3          ≤ 60
 budget       ≤ 35 words per slide · ≤ 2 font families · ≤ 4 distinct sizes · ≤ 7 blocks
 contrast     text size > 66.5 px: Lc ≥ 45 · 44.3–66.5 px: Lc ≥ 60 · < 44.3 px: Lc ≥ 75 (60 at weight ≥ 600) (= 16 and 24 px on screen)
-subject      height 30–75% of canvas · keep 1u clear of text
+subject      height 30–75% of canvas (a guide for camera.height; not audited)
 expression   angles 12° · strokes 0.5u · ornaments star-4, star-8, sparkle · ≤ 2 treatments per slide
 ```
 
@@ -145,7 +146,7 @@ and a variant for that class fixes it without touching the source orientation.
 ### 1.5 `xds measure`
 
 Text layout without a render: headless Chromium mounts only the type layer of each slide
-(no 3D, backgrounds or images), which takes a few seconds for a whole deck. For each text block it
+(no scene or images), which takes a few seconds for a whole deck. For each text block it
 reports the real lines, the ink extent, the height its box needs (`fitH`), widows, stacked
 positions and the Lc minimum for its size, then runs the rules that need only text geometry: the
 `type` family, `TEXT_OVERLAP`, `TEXT_CROWDED`, `TEXT_CLIPPED`, `IN_SAFE_ZONE`, `OUTSIDE_MARGIN`,
@@ -158,17 +159,19 @@ blocks only). Contrast, images, the product and composition need `xds audit`.
 
 ```text
 xds audit PROJECT
-  1. check     Pydantic gate + references + design manifests            (no browser)
-  2. render    Playwright opens /render?slide=… per slide                (the one rasterizer)
+  1. check     Pydantic gate + references + models                        (no browser)
+  2. render    Blender renders each slide's scene (cached by scene key);
+               Playwright opens /render?slide=… per slide over it          (architecture §4)
   3. measure   the page reports SlideMeasure: text line rects, boxes,
-               the subject silhouette, per-layer alpha masks, a
-               background-only composite                                 (data-models §5.1)
+               where the products landed (scene meta), the 2D layers'
+               alpha masks, a composite without the type                   (data-models §5.1)
   4. rules     xds/audit/rules/*.py run on measurements + pixels (numpy)
   5. report    cache/<hash>/audit.json + annotated PNG per slide
 ```
 
-Rules read **only what the browser drew**: real line boxes, real font sizes, real pixels.
-Nothing is estimated, so a rule can't disagree with the image.
+Rules read **only what was drawn**: real line boxes, real font sizes, real pixels, and the
+products' bounds as the renderer projected them. Nothing is estimated, so a rule can't disagree
+with the image.
 
 Every rule is a small function with a docstring stating the design principle behind it:
 
@@ -202,11 +205,10 @@ them in the status bar. Their **Fix** links work without an audit. The live set 
 with the same ids, severities, thresholds (including `project.rules`) and fixes as the audit.
 
 The live findings are a **preview**; `xds audit` remains the judge. Where the two differ, the
-audit is right: the editor has no pixels, so `EDGES_KISSING` and `POSITION_NEAR_MISS` skip the 3D
-subject and use an image's box rather than its opaque ink; `GROUPING_AMBIGUOUS` and
-`SPACING_INCONSISTENT` look at declared groups only (the audit also clusters ungrouped blocks by
-gap); and nodes on a layer hidden on the canvas are left out. Contrast, the subject, images'
-ink and composition need a render.
+audit is right: the editor has no pixels, so `EDGES_KISSING` and `POSITION_NEAR_MISS` use an
+image's box rather than its opaque ink; `GROUPING_AMBIGUOUS` and `SPACING_INCONSISTENT` look at
+declared groups only (the audit also clusters ungrouped blocks by gap); and nodes on a layer
+hidden on the canvas are left out. Contrast, images' ink and composition need a render.
 
 ---
 
@@ -231,13 +233,10 @@ from `thresholds.py` and scale with the format.
 | --- | --- | --- | --- |
 | `TEXT_OVERLAP` | error | ink line rects of two text nodes intersect | overlapping text can't be read |
 | `TEXT_CROWDED` | warn | two text blocks are closer than `max(u, 0.5 × smaller font size)` without overlapping | a tangent gap reads as a mistake, not a choice |
-| `TEXT_OVER_SUBJECT` | warn > 2 % of text ink area · error > 15 % | text ink lies over the 3D subject's silhouette (from the render layer's alpha) | text on the product hides the product and is hard to read |
 | `TEXT_OVER_IMAGE` | warn / error, same thresholds | text ink over an image node's opaque pixels | same; use a scrim or move the text |
-| `SUBJECT_MASKED` | warn > 10 % · error > 30 % | layers above `render` in `layerOrder` cover the subject's silhouette | the hero shouldn't be hidden by accident |
-| `SUBJECT_CROPPED` | warn when the crop is < 25 % of the subject · info when larger | the silhouette touches the canvas edge | a small crop looks like an accident; a big crop looks deliberate |
 | `TEXT_CLIPPED` | error | text overflows its box or the canvas | cut-off text is broken text |
-| `IN_SAFE_ZONE` | error | text or the subject overlaps a platform safe zone | the app's UI will cover it |
-| `OUTSIDE_MARGIN` | warn | text or image ink outside the margin `m` (ground is exempt) | edge tension; content feels about to fall off |
+| `IN_SAFE_ZONE` | error | text overlaps a platform safe zone | the app's UI will cover it |
+| `OUTSIDE_MARGIN` | warn | text or image ink outside the margin `m` (full-bleed images are exempt) | edge tension; content feels about to fall off |
 | `EDGES_KISSING` | warn | two element edges within `u/2` of each other but not aligned or overlapping | tangency creates visual tension and looks unintended |
 
 ### 4.2 Spacing and alignment (`spacing`)
@@ -277,10 +276,10 @@ it, with the expressive band (§1.2). The expression rules (§8) judge it from t
 
 ### 4.4 Contrast and legibility (`contrast`)
 
-Contrast is measured against the **actual pixels behind each line** (the background-only
-composite), not against a declared color. For each line, the audit takes the text color and the
-background pixels under the line's ink rect, and scores the worst 10 % of them, so a gradient is
-judged at its weakest point.
+Contrast is measured against the **actual pixels behind each line**: the scene and the images,
+without the type (the background-only composite), not against a declared color. For each line,
+the audit takes the text color and the background pixels under the line's ink rect, and scores
+the worst 10 % of them, so a lit backdrop is judged at its weakest point.
 
 The score is **APCA Lc** (perceptual, size-aware, the basis of WCAG 3), implemented in
 `xds/audit/contrast.py`. The WCAG 2 ratio is reported alongside it for reference.
@@ -289,50 +288,41 @@ The score is **APCA Lc** (perceptual, size-aware, the basis of WCAG 3), implemen
 | --- | --- | --- |
 | `LOW_CONTRAST` | error | Lc below the minimum for the line's **displayed** size: < 16 px displayed: 75 (60 if weight ≥ 600); 16–24 px (24 included): 60; > 24 px: 45. The message names the band in the format's px, and the fix offers the smallest `data.size` (within the level's band) at which the line's current Lc passes with a 10 Lc margin |
 | `LOW_CONTRAST_MARGINAL` | warn | within 10 Lc above the minimum |
-| `BUSY_BACKGROUND` | warn | under a text block, luminance std-dev > 0.12 or edge density (Sobel) > 0.15 |
 | `DECORATIVE_INVISIBLE` | info | decorative text with Lc < 30 (probably meant to be seen) |
 
-### 4.5 Composition and attention (`composition`)
+### 4.5 Composition (`composition`)
 
 | Rule | Severity | Fires when | Principle |
 | --- | --- | --- | --- |
-| `ATTENTION_ON_BACKGROUND` | warn | < 50 % of the top-5 % most salient pixels fall on the subject or the top-level text | the eye should land on what matters. Saliency is computed with OpenCV's spectral-residual model. |
-| `ATTENTION_SPLIT` | info | two separate regions of near-equal saliency | one focal point per slide |
 | `COMPETING_HEADLINES` | warn | ≥ 2 blocks at the slide's top level that are not in the same group | one message per slide |
 | `HIERARCHY_ORDER` | warn | a lower-level block comes before the top-level block in reading order (top → bottom, left → right), unless it sits directly above within 1.5 × its line height (a kicker) | read the most important thing first |
 | `POSITION_NEAR_MISS` | info | an element's center is 2–5 % of `s` away from the canvas center or a third line | commit to center or to a third |
 | `LOPSIDED` | info | the visual-mass centroid (alpha × contrast) is > 0.2 s from center and no element counterweights it | balance |
-| `CROWDED` | warn | content (text ink ∪ subject ∪ images) covers > 65 % of the content area | negative space is what makes a layout breathe |
+| `CROWDED` | warn | content (text ink ∪ the products' bounds ∪ images) covers > 65 % of the content area | negative space is what makes a layout breathe |
 | `TOO_MANY_ELEMENTS` | warn | > 7 visible blocks | |
-| `UNCOVERED_CANVAS` | error | no full-canvas background node (the slide's or a master's) at the back | every pixel of the slide is painted on purpose |
 
-### 4.6 Subject and lighting (`subject`)
+### 4.6 The product (not audited)
 
-| Rule | Severity | Fires when | Fix it suggests |
-| --- | --- | --- | --- |
-| `SUBJECT_TOO_SMALL` / `SUBJECT_TOO_LARGE` | warn | subject height outside 30–75 % of canvas height | `camera.height` |
-| `SUBJECT_OVEREXPOSED` | warn | > 2 % of silhouette pixels have OKLab L > 0.98 | `brightness −0.3`, or look `contrast` |
-| `SUBJECT_UNDEREXPOSED` | warn | median L < 0.18 and > 25 % of pixels below 0.05 | `brightness +0.3`, or look `rim` on dark backgrounds |
-| `SUBJECT_LOW_SEPARATION` | warn | Lc between the silhouette's inner edge ring and the background just outside it < 15 | change the ground's tone, use look `rim`, or a spotlight design |
-| `SUBJECT_CLOSE_TO_TEXT` | warn | silhouette within `u` of text ink | breathing room |
-| `SCREEN_DETAIL_TOO_SMALL` | warn | a device screen's body text appears on the slide below `readable(9)` | enlarge the device (`camera.height`) or simplify the UI: bigger type, fewer rows |
-| `SCREEN_LOW_RES` | warn | the screen texture has < 1.5 texture px per displayed slide px | raise the screen's `scale` |
-| `SCREEN_ASPECT_MISMATCH` | error (structural) | the screen page's aspect ratio differs from the screen mesh's by > 2 % | fix `width`/`height` to the device's |
+v3 judged the 3D layer's pixels in the browser: exposure, separation from the background, the
+subject's size, text near or over it, and device screens' legibility. v4 renders the scene in
+Blender, with real shadows, bounce light and a real backdrop, and those judgments are left to the
+eye. What remains measurable stays: contrast reads the scene's real pixels, and composition
+counts the products by the bounds the renderer reports. `SCREEN_ASPECT_MISMATCH` (a screen page
+whose aspect differs from its mesh's by more than 2 %) is still a structural check.
 
 ### 4.7 Structural (`check`)
 
-Schema errors, unknown references (`UNKNOWN_ROLE`, `UNKNOWN_ASSET`, `UNKNOWN_DESIGN`,
-`UNKNOWN_OBJECT`, `UNKNOWN_COLOR`), layout relations (`STACK_ANCHOR`, `ALIGN_TARGET`,
-`STACK_CYCLE`, `LAYOUT_CONFLICT`, `GROUP_UNKNOWN`: [data models §2.5a](./data-models.md#25a-layout-relations-that-resolve-to-a-box)),
-variants (`VARIANT_INVALID`), missing files, path escapes, and the design checks from
-[data models §4](./data-models.md#4-designs-designsidsvg). These are always errors and can't be
+Schema errors, unknown references (`UNKNOWN_ROLE`, `UNKNOWN_ASSET`, `UNKNOWN_OBJECT`,
+`UNKNOWN_COLOR`, including a backdrop color that is neither a token nor a hex), layout relations
+(`STACK_ANCHOR`, `ALIGN_TARGET`, `STACK_CYCLE`, `LAYOUT_CONFLICT`, `GROUP_UNKNOWN`:
+[data models §2.5a](./data-models.md#25a-layout-relations-that-resolve-to-a-box)), variants
+(`VARIANT_INVALID`), models (`UNKNOWN_PART`, `UNKNOWN_CLIP`, `PART_OUT_OF_RANGE`, `MODEL_INVALID`,
+`SCREEN_ASPECT_MISMATCH`), missing files and path escapes. These are always errors and can't be
 waived.
 
-Some checks are warnings, which `xds check` lists without blocking anything: `DESIGN_STRETCHED`
-(artwork in a fixed viewBox with `preserveAspectRatio="none"`, so it distorts on a canvas of
-another shape), `DESIGN_UNUSED_PARAM` (a declared knob that no expression reads),
-`SHAPE_INVISIBLE` (an ornament with `fill: "none"` and no stroke) and `SHAPE_PARAM_UNKNOWN` (a
-knob the shape doesn't have).
+Some checks are warnings, which `xds check` lists without blocking anything: `SHAPE_INVISIBLE`
+(an ornament with `fill: "none"` and no stroke) and `SHAPE_PARAM_UNKNOWN` (a knob the shape
+doesn't have).
 
 ---
 
@@ -342,7 +332,7 @@ knob the shape doesn't have).
 
 ```json
 "rules": {
-  "set": { "margin": 0.045, "wordsPerSlide": 50, "subject.height": [25, 85] },
+  "set": { "margin": 0.045, "wordsPerSlide": 50, "crowded": 70 },
   "off": ["SPACING_OFF_SCALE", "POSITION_NEAR_MISS"]
 }
 ```
@@ -389,8 +379,7 @@ A finding whose fix is one concrete value carries it twice: as the `fix` sentenc
 reads, and as `edits`, the same value as field writes a program applies. An edit's `path` is
 dotted, in JSON keys, from the node when `nodeId` is set (`box.y`, `data.size`,
 `layout.stack.gap`: a stacked block moves by its gap, never by `box.y`), from the slide when only
-`slideId` is (`camera.height`, `lighting.brightness`), else from the project
-(`screens.0.scale`). A missing `value` deletes the key. Advice (`shorten the text`, `add a
+`slideId` is (`camera.height`), else from the project (`brand.typography.body.size`). A missing `value` deletes the key. Advice (`shorten the text`, `add a
 scrim`) has no `edits`.
 
 ```text
@@ -420,8 +409,8 @@ excuses, with a reason:
 
 ```json
 { "id": "big-word", "layer": "type", "...": "...",
-  "exceptions": [{ "rule": "TEXT_OVER_SUBJECT",
-                   "reason": "Oversized word deliberately runs behind the bottle" }] }
+  "exceptions": [{ "rule": "TEXT_OVER_IMAGE",
+                   "reason": "The oversized word deliberately runs over the photo's dark sky" }] }
 ```
 
 Composition rules belong to the slide rather than a node, so `Slide.exceptions` accepts them
@@ -502,7 +491,7 @@ no treatment.
 | `SKEW_MIXED` | warn | a skew not in `expression.skews`; without a system, more than one skew on a slide | one slant |
 | `STROKE_OFF_SCALE` | warn | a text, plate or ornament stroke not in `expression.strokeWidths`; without a system, a width off the quarter-unit scale, or more than two widths on a slide | one line weight |
 | `EXTRUDE_DIRECTION_MIXED` | warn | extrusions and directed repeats differ from `expression.extrudeAngle` (or from each other) by more than 10° | one light |
-| `EXTRUDE_AGAINST_LIGHT` | info | on a slide with a lit subject, a clearly horizontal extrusion falls towards the side the key light comes from (`lighting.angle − camera.yaw`) | shadows agree |
+| `EXTRUDE_AGAINST_LIGHT` | info | on a slide with products, a clearly horizontal extrusion falls towards the side the key light comes from (`lighting.angle − camera.yaw`) | shadows agree |
 | `ORNAMENT_FAMILY_MIXED` | warn | a shape not in `expression.ornaments`; without a system, shapes from more than one family (stars · rings · grids) | one family of motifs |
 | `MOTIF_SCALE_OFF` | info | an ornament's larger side is not a multiple of `u` (± 2 px), or a slide uses more than three ornament sizes | motifs on the spacing scale |
 | `RADIUS_OFF_SYSTEM` | info | a plate or rect corner radius not in `expression.radii`; without a system, more than two radii on a slide | one corner |
