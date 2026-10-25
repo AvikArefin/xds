@@ -1,6 +1,6 @@
 """Snapshots: copies of a project's source text under `.snapshots/`, to restore from.
 
-A snapshot holds `project.json` and the text sources that go with it (`designs/`, `screens/`),
+A snapshot holds `project.json` and the text sources that go with it (`screens/`),
 never the assets, fonts or models (those are referenced and rarely change). One is taken:
 
 - by hand: `xds snapshot PROJECT --label "before the big rewrite"`;
@@ -25,7 +25,10 @@ from typing import Any
 SNAPSHOT_DIR = ".snapshots"
 MIGRATE_BACKUP_DIR = ".migrate-backup"
 RECORD_FILE = "snapshot.json"
-COPIED_DIRS = ("designs", "screens")
+COPIED_DIRS = ("screens",)
+# Restored when a snapshot holds them: an older snapshot or a migrate backup brings its designs
+# back with its project.json, so `xds migrate` can read the backgrounds it turns into backdrops.
+LEGACY_DIRS = ("designs",)
 AUTO_KEEP = 20
 BIG_NODE_SHARE = 0.25
 
@@ -149,7 +152,7 @@ def _find(root: Path, snapshot_id: str) -> Path:
 # --- take / restore / delete -------------------------------------------------------------------
 
 def take(root: Path, *, label: str | None = None, reason: str = "manual") -> dict[str, Any]:
-    """Copy project.json, designs/ and screens/ into a new snapshot directory and return its record."""
+    """Copy project.json and screens/ into a new snapshot directory and return its record."""
     from .project import PROJECT_FILE, XdsError, find_root
 
     root = find_root(root)
@@ -192,7 +195,7 @@ def prune(root: Path, keep: int | None = None) -> list[str]:
 
 
 def restore(root: Path, snapshot_id: str) -> dict[str, Any]:
-    """Put a snapshot back (project.json, designs/, screens/), after snapshotting the current state."""
+    """Put a snapshot back (project.json, screens/), after snapshotting the current state."""
     from .project import PROJECT_FILE, find_root, project_file_hash, source_hash, write_atomic
 
     root = find_root(root)
@@ -201,7 +204,7 @@ def restore(root: Path, snapshot_id: str) -> dict[str, Any]:
     safety = take(root, label=None, reason=f"before restore of {snapshot_id}")
     write_atomic(root / PROJECT_FILE, (d / PROJECT_FILE).read_text(encoding="utf-8"))
     files = 1
-    for sub in COPIED_DIRS:
+    for sub in (*COPIED_DIRS, *LEGACY_DIRS):
         if (d / sub).is_dir():
             for f in (d / sub).rglob("*"):
                 if f.is_file():

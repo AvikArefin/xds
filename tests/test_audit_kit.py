@@ -32,16 +32,11 @@ class Case:
         self.background = background
         self.bg = np.zeros((height, width, 3), dtype=np.uint8)
         self.bg[:] = rgb(background)
-        self.masks = {layer: np.zeros((height, width), dtype=np.uint8) for layer in ("ground", "render", "image", "type")}
-        self.masks["ground"][:] = 255
+        # the 2D layers' alpha (the scene has no mask: it is opaque, the backdrop and the 3D)
+        self.masks = {layer: np.zeros((height, width), dtype=np.uint8) for layer in ("image", "type")}
         self.text_draws: list[tuple[list[tuple[int, int, int, int]], str]] = []
-        self.nodes: list[dict[str, Any]] = [{
-            "id": "ground", "name": "Ground", "layer": "ground",
-            "box": {"x": 0, "y": 0, "w": 100, "h": 100}, "data": {"design": "plain"}}]
-        self.measured: list[dict[str, Any]] = [
-            {"id": "ground", "layer": "ground", "box": {"x": 0, "y": 0, "w": width, "h": height}}]
-        self.subject: dict[str, Any] | None = None
-        self.screens: list[dict[str, Any]] = []
+        self.nodes: list[dict[str, Any]] = []
+        self.measured: list[dict[str, Any]] = []
         self.project_screens: list[dict[str, Any]] = []
         self.expression: dict[str, Any] | None = None   # brand.expression
         self.lighting: dict[str, Any] | None = None     # the slide's lighting override
@@ -117,15 +112,13 @@ class Case:
 
     def product(self, x: int, y: int, w: int, h: int, *, color: str | np.ndarray = "#808080",
                 camera: dict[str, Any] | None = None, box: tuple[float, float, float, float] | None = None) -> None:
-        """A rectangular 'subject' in the render layer."""
+        """A rectangular product in the scene: its pixels in the scene, its render node measured
+        where the scene renderer says it landed."""
         x0, y0, x1, y1 = max(0, x), max(0, y), min(self.w, x + w), min(self.h, y + h)
         self.bg[y0:y1, x0:x1] = rgb(color) if isinstance(color, str) else color
-        self.masks["render"][y0:y1, x0:x1] = 255
         self.nodes.append({"id": "bottle", "name": "Bottle", "layer": "render", "data": {"object": "bottle"}})
         bx, by, bw, bh = box or (x, y, w, h)
         self.measured.append({"id": "bottle", "layer": "render", "box": {"x": bx, "y": by, "w": bw, "h": bh}})
-        self.subject = {"bounds": {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0},
-                        "coverage": (x1 - x0) * (y1 - y0) / (self.w * self.h)}
         self.camera = camera
 
     # --- output -----------------------------------------------------------------------------
@@ -146,6 +139,7 @@ class Case:
                       "typography": {lv: {"level": lv, "font": "Inter"} for lv in LEVEL_ROLES}},
             "objects": [{"id": "bottle", "name": "Bottle", "kind": "box"}],
             "screens": self.project_screens,
+            "backdrop": {"kind": "solid", "color": self.background},
             "slides": [slide],
         }
         if rules:
@@ -168,8 +162,7 @@ class Case:
         for layer, m in self.masks.items():
             Image.fromarray(m, mode="L").save(cache / f"masks/s1-{layer}.png")
             layers[layer] = f"masks/s1-{layer}.png"
-        measure = {"slideId": "s1", "width": self.w, "height": self.h, "nodes": self.measured,
-                   "subject": self.subject, "screens": self.screens, "layers": layers,
+        measure = {"slideId": "s1", "width": self.w, "height": self.h, "nodes": self.measured, "layers": layers,
                    "backgroundOnly": "background/s1.png", "slidePng": "slides/1-s1.png"}
         (cache / "measure/s1.json").write_text(json.dumps(measure))
         return cache

@@ -25,7 +25,7 @@ from . import formats, project as proj
 from .models import Format
 from .project import XdsError
 
-API_VERSION = 2
+API_VERSION = 3
 REPO = Path(__file__).resolve().parent.parent
 STUDIO_DIST = Path(os.environ.get("XDS_STUDIO_DIST", REPO / "apps" / "studio" / "dist"))
 
@@ -42,6 +42,7 @@ class State:
     watcher: asyncio.Task[None] | None = None
     stop: asyncio.Event | None = None
     loop: asyncio.AbstractEventLoop | None = None
+    scenes: Any = None  # render3d.SceneRenderer, started on the first scene request
 
     def require_root(self) -> Path:
         if self.root is None:
@@ -105,6 +106,8 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
         await state.start_watching()
         yield
         await state.stop_watching()
+        if state.scenes is not None:
+            state.scenes.close()
 
     app = FastAPI(title="XDS", version=str(API_VERSION), lifespan=lifespan)
     app.state.xds = state
@@ -117,8 +120,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
 
     @app.get("/api/project")
     async def get_project() -> dict[str, Any]:
-        from . import designs
-
         root = state.require_root()
         loaded = await run_in_threadpool(proj.load, root)
         guide = None
@@ -134,7 +135,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
             apiVersion=API_VERSION,
             root=str(loaded.root),
             project=loaded.raw,
-            designs=await run_in_threadpool(designs.load_all, root),
             hash=loaded.hash,
             fileHash=loaded.file_hash,
             check={"ok": loaded.ok, "findings": [dump(f) for f in loaded.findings]},
@@ -186,9 +186,54 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
         project = loaded.require()
         if project.screen(screen_id) is None:
             raise XdsError("UNKNOWN_SCREEN", f"no screen '{screen_id}'", status=404)
-        cache_dir = root / "cache" / loaded.hash
-        paths = await run_in_threadpool(screens.ensure_rendered, root, project, cache_dir, [screen_id])
+        paths = await run_in_threadpool(screens.ensure, root, project, [screen_id])
         return FileResponse(paths[screen_id], media_type="image/png")
+
+    @app.post("/api/scene")
+    async def render_scene(body: dict[str, Any]) -> dict[str, Any]:
+        """A slide's scene, rendered by Blender (or from cache/scene/): `{ slideId, quality:
+        "preview" | "final", project? }`. With `project` (the editor's unsaved document) that
+        document is rendered, else the saved file. Requests for one slide are latest-wins: an
+        older one still waiting answers `{ superseded: true }`."""
+        from . import render3d, scene as scenes, screens
+        from .models import Project
+        from pydantic import ValidationError
+
+        root = state.require_root()
+        quality = body.get("quality", "final")
+        slide_id = body.get("slideId")
+        if "project" in body:
+            try:
+                project = Project.model_validate(body["project"])
+            except ValidationError as e:
+                raise XdsError("VALIDATION_FAILED", "the document does not match the schema", status=422,
+                               details=[dump(f) for f in proj.schema_findings(e, body["project"])]) from e
+        else:
+            project = (await run_in_threadpool(proj.load, root, deep=False)).require()
+        slide = project.slide(slide_id or "")
+        if slide is None:
+            raise XdsError("UNKNOWN_SLIDE", f"no slide '{slide_id}'", status=404)
+        if state.scenes is None:
+            state.scenes = render3d.SceneRenderer()
+
+        def run() -> Any:
+            pngs = screens.ensure(root, project, scenes.screens_used(project, slide))
+            spec = scenes.slide_spec(root, project, slide, pngs)
+            q = scenes.quality(quality, project, spec)
+
+            def progress(f: float) -> None:
+                state.broadcast_threadsafe("scene", {"slideId": slide.id, "quality": quality,
+                                                     "key": scenes.scene_key(spec, q), "progress": f})
+
+            return state.scenes.render(root, spec, quality, q, channel=slide.id, progress=progress)
+
+        result = await run_in_threadpool(run)
+        if result is None:
+            return ok(superseded=True)
+        url = None
+        if result.png is not None:
+            url = "/api/files/" + result.png.relative_to(root).as_posix()
+        return ok(key=result.key, quality=quality, url=url, meta=result.meta, cached=result.cached)
 
     @app.get("/api/formats")
     async def get_formats(preset: str | None = None, width: int | None = None,
@@ -284,18 +329,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
         return ok(exports=export.list_exports(state.require_root()))
 
     # --- commands that register things in project.json ------------------------------------------
-
-    @app.get("/api/starters")
-    async def starters() -> dict[str, Any]:
-        from . import designs
-
-        return ok(designs=designs.starters())
-
-    @app.post("/api/designs/add")
-    async def add_design(body: dict[str, Any]) -> dict[str, Any]:
-        from . import designs
-
-        return ok(id=await run_in_threadpool(designs.add_starter, state.require_root(), body.get("starter", "")))
 
     @app.post("/api/models/import")
     async def import_model(file: UploadFile = File(...), id: str = Form(...), name: str | None = Form(None),

@@ -4,7 +4,7 @@ Each rule is a small function `(slide: MeasuredSlide, t: Thresholds) -> Iterator
 docstring states the design principle. The engine turns each `Hit` into a `Finding`, filling in
 the rule id, family, principle and slide.
 
-Importing this module imports every rule module (cheap: numpy only, no cv2).
+Importing this module imports every rule module (cheap: numpy only).
 """
 
 from __future__ import annotations
@@ -91,4 +91,4 @@ def catalog(guide: Any, overrides: dict[str, Any] | None = None) -> list[dict[st
 
 
 # Register every rule (each module's decorators run on import).
-from .rules import collision, composition, contrast, expression, spacing, subject, typography  # noqa: E402,F401
+from .rules import collision, composition, contrast, expression, spacing, typography  # noqa: E402,F401

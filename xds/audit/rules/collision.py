@@ -139,18 +139,6 @@ def _text_over(s: MeasuredSlide, t: Thresholds, cover: np.ndarray, what: str,
         )
 
 
-@rule("TEXT_OVER_SUBJECT", family=FAMILY, severity="warn/error", thresholds=("textOver",))
-def text_over_subject(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """Text on the product hides the product and is hard to read.
-
-    Measures the share of each block's glyph pixels that fall on the subject's silhouette.
-    """
-    if s.subject_mask is None or s.subject_block is None:
-        return
-    yield from _text_over(s, t, s.subject_mask, f"the subject '{s.subject_block.name}'",
-                          s.subject_block.ids, s.subject_block.rect)
-
-
 @rule("TEXT_OVER_IMAGE", family=FAMILY, severity="warn/error", thresholds=("textOver",))
 def text_over_image(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Text over a picture is hard to read; use a scrim or move the text.
@@ -164,72 +152,6 @@ def text_over_image(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
         cover = (alpha > 0.5) & s.rect_mask([R.of(img.box)])
         if cover.any():
             yield from _text_over(s, t, cover, f"the image '{s.name(img.id)}'", [img.id], s.ink(img))
-
-
-@rule("SUBJECT_MASKED", family=FAMILY, severity="warn/error", thresholds=("subjectMasked",))
-def subject_masked(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """The hero shouldn't be hidden by accident.
-
-    Measures how much of the silhouette is covered by the layers above `render` in layerOrder.
-    """
-    sub = s.subject_mask
-    if sub is None or not sub.any():
-        return
-    order = s.project.layer_order
-    above = order[order.index("render") + 1:]
-    cover = np.zeros_like(sub)
-    for layer in above:
-        m = s.mask(layer)
-        if m is not None:
-            cover |= m > 0.5
-    hidden = sub & cover
-    pct = 100 * float(hidden.sum()) / float(sub.sum())
-    sev = _tier(pct, t["subjectMasked"])
-    if not sev:
-        return
-    region = _bbox(hidden)
-    culprits = [n.id for n in s.measure.nodes if n.layer in above and region
-                and R.of(n.box).intersect(region)]
-    names = ", ".join(f"'{s.name(i)}'" for i in culprits) or "layers above it"
-    yield Hit(
-        severity=sev, nodes=[*s.subject_block.ids, *culprits] if s.subject_block else culprits,
-        region=region,
-        message=f"{pct:.0f} % of the subject is covered by {names}.",
-        measured={"maskedPct": round(pct, 1)},
-        expected={"warnAbovePct": t["subjectMasked"][0], "errorAbovePct": t["subjectMasked"][1]},
-        fix=f"Move {names} off the product, or set {s.camera_height_fix(0.85)} to shrink it into free space",
-    )
-
-
-@rule("SUBJECT_CROPPED", family=FAMILY, severity="warn/info", thresholds=("subjectCrop",))
-def subject_cropped(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """A small crop looks like an accident; a big crop looks deliberate.
-
-    Fires when the silhouette touches the canvas edge. The crop size comes from the render
-    nodes' projected bounds, which extend past the canvas when the object does.
-    """
-    sub = s.subject_mask
-    if sub is None or s.subject_block is None:
-        return
-    edges = {"top": sub[0, :].any(), "bottom": sub[-1, :].any(),
-             "left": sub[:, 0].any(), "right": sub[:, -1].any()}
-    touched = [e for e, hit in edges.items() if hit]
-    if not touched:
-        return
-    full = union_all(R.of(n.box) for n in s.render_nodes)
-    inside = s.clip(full) if full else None
-    crop = 100 * (1 - inside.area / full.area) if full and inside and full.area else 0.0
-    small = crop < t["subjectCrop"]
-    yield Hit(
-        severity="warn" if small else "info", nodes=s.subject_block.ids,
-        region=s.subject_block.rect,
-        message=f"The subject is cut by the {', '.join(touched)} edge ({crop:.0f} % cropped).",
-        measured={"cropPct": round(crop, 1), "edges": touched},
-        expected={"cropPct": f"0 or ≥ {t['subjectCrop']}"},
-        fix=(f"Bring it fully into frame: set {s.camera_height_fix(0.85)}" if small
-             else "Crop is large enough to read as deliberate; record an exception if intended"),
-        edits=s.camera_height_edits(0.85) if small else [],
-    )
 
 
 @rule("TEXT_CLIPPED", family=FAMILY, severity="error")
@@ -273,7 +195,7 @@ def text_clipped(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
 def in_safe_zone(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """The app's UI will cover anything in a platform safe zone.
 
-    Checks text ink lines and the subject's silhouette against the format's safe zones.
+    Checks text ink lines against the format's safe zones.
     """
     for z in s.guide.safe_zones:
         zone = R(z.x, z.y, z.w, z.h)
@@ -289,35 +211,22 @@ def in_safe_zone(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
                 fix=_clear_of(s, n.id, ink, zone, t.u),
                 edits=s.move_edits(n.id, dy=_clear_dy(ink, zone, t.u)),
             )
-        sub = s.subject_mask
-        if sub is not None and s.subject_block is not None:
-            hit_mask = sub & s.rect_mask([zone])
-            if hit_mask.any():
-                yield Hit(
-                    nodes=s.subject_block.ids, region=_bbox(hit_mask),
-                    message=f"The subject reaches into the {z.name} safe zone, which the app covers.",
-                    measured={"zone": z.name, "overlapPx": int(hit_mask.sum())},
-                    expected={"overlapPx": 0},
-                    fix=_clear_of(s, "subject", s.subject_block.rect, zone, t.u)
-                    + f", or set {s.camera_height_fix(0.85)}",
-                    edits=s.move_edits("subject", dy=_clear_dy(s.subject_block.rect, zone, t.u)),
-                )
 
 
 @rule("OUTSIDE_MARGIN", family=FAMILY, severity="warn", thresholds=("margin",))
 def outside_margin(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Content outside the margin creates edge tension: it feels about to fall off.
 
-    Text ink and image ink only; the ground is exempt, and so are full-bleed images (≥ 95 % of
-    the canvas), which act as a background, and blocks already in a safe zone.
+    Text ink and image ink only; full-bleed images (≥ 95 % of the canvas), which act as a
+    background, are exempt, and so are blocks already in a safe zone.
     """
     c = s.guide.content
     area = R.from_edges(c["x0"], c["y0"], c["x1"], c["y1"])
     canvas_area = s.width * s.height
     zones = [R(z.x, z.y, z.w, z.h) for z in s.guide.safe_zones]
     for b in s.blocks:
-        if b.layer == "render" or any(b.rect.intersect(z) for z in zones):
-            continue  # the subject isn't checked; text in a safe zone is IN_SAFE_ZONE's error
+        if any(b.rect.intersect(z) for z in zones):
+            continue  # text in a safe zone is IN_SAFE_ZONE's error
         if b.layer == "image" and b.rect.area >= 0.95 * canvas_area:
             continue
         r = b.rect
@@ -339,10 +248,10 @@ def edges_kissing(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Tangency creates visual tension and looks unintended.
 
     Two elements whose facing edges are within edgeKiss px without overlapping. Text–text pairs
-    are TEXT_CROWDED's job and text–subject pairs SUBJECT_CLOSE_TO_TEXT's.
+    are TEXT_CROWDED's job.
     """
     for a, b in combinations(s.blocks, 2):
-        if {a.layer, b.layer} <= {"type", "render"}:
+        if a.layer == b.layer == "type":
             continue
         if a.rect.intersect(b.rect) is not None:
             continue

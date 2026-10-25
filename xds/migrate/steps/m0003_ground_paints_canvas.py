@@ -18,7 +18,23 @@ import re
 from pathlib import Path
 from typing import Any
 
-STARTER = Path(__file__).parents[2] / "resources" / "designs" / "solid.svg"
+# The `solid` starter as it shipped with v3 (v4 has no designs; m0004 turns these into backdrops).
+SOLID_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="{{width}}" height="{{height}}" viewBox="0 0 {{width}} {{height}}">
+  <metadata id="xds-design">
+  {
+    "name": "Solid",
+    "params": [
+      { "name": "color", "type": "color", "label": "Color", "default": "#ffffff" }
+    ],
+    "variants": [
+      { "name": "white", "values": { "color": "#ffffff" } },
+      { "name": "black", "values": { "color": "#111111" } }
+    ]
+  }
+  </metadata>
+  <rect width="{{width}}" height="{{height}}" fill="{{color}}"/>
+</svg>
+"""
 _META = re.compile(r'<metadata id="xds-design">(.*?)</metadata>', re.S)
 EPS = 1e-6
 
@@ -86,7 +102,7 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
         nodes.insert(0, node)  # first in the array = the back of the ground layer
         added += 1
     if write and solid:
-        files[f"designs/{solid}.svg"] = STARTER.read_text(encoding="utf-8")
+        files[f"designs/{solid}.svg"] = SOLID_SVG
     if added:
         report.notes.append(f"{added} slide(s) got a full-canvas '{solid}' background in their old "
                             "page color (the ground layer now paints the canvas)")

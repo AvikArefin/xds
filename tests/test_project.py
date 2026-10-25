@@ -17,8 +17,9 @@ def test_init_is_valid_and_content_neutral(blank):
     loaded = proj.load(blank)
     assert loaded.ok, loaded.findings
     p = loaded.project
-    assert len(p.slides) == 1 and [n.data.design for n in p.slides[0].nodes] == ["solid"]
-    assert (blank / "designs" / "solid.svg").exists()
+    assert len(p.slides) == 1 and p.slides[0].nodes == []
+    assert p.backdrop.kind == "solid" and p.backdrop.color == "paper"  # the scene paints the canvas
+    assert not (blank / "designs").exists()
     assert p.objects == [] and p.brand.typography == {}
     assert (blank / "AGENTS.md").exists()
 
@@ -49,21 +50,20 @@ def test_old_schema_version_needs_migration(blank):
 def test_reference_checks(blank):
     def add(d):
         d["brand"]["typography"]["headline"] = {"level": "headline", "font": "Nope"}
-        d["brand"]["colors"][0]["name"] = "paper2"   # the template's background now names no token
+        d["brand"]["colors"][0]["name"] = "paper2"   # the template's backdrop now names no token
         d["slides"][0]["nodes"] = [
             {"id": "t", "name": "T", "layer": "type", "box": {"x": 0, "y": 0, "w": 10, "h": 10},
              "data": {"text": "Hi", "role": "kicker", "color": "red"}},
             {"id": "i", "name": "I", "layer": "image", "box": {"x": 0, "y": 0, "w": 10, "h": 10},
              "data": {"asset": "nope"}},
-            {"id": "g", "name": "G", "layer": "ground", "box": {"x": 0, "y": 0, "w": 100, "h": 100},
-             "data": {"design": "nope"}},
             {"id": "r", "name": "R", "layer": "render", "data": {"object": "nope"}},
         ]
         d["assets"] = [{"id": "esc", "path": "../x.png", "kind": "image"}]
     edit(blank, add)
     assert set(codes(proj.load(blank))) >= {
-        "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE", "UNKNOWN_ASSET", "UNKNOWN_DESIGN",
-        "UNKNOWN_OBJECT", "PATH_ESCAPE"}
+        "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE", "UNKNOWN_ASSET", "UNKNOWN_OBJECT", "PATH_ESCAPE"}
+    paths = {f.path for f in proj.load(blank).findings if f.rule == "UNKNOWN_COLOR"}
+    assert "backdrop.color" in paths
 
 
 def test_structural_rules_cannot_be_waived(blank):
@@ -119,7 +119,7 @@ def test_project_agents_md_is_self_contained(blank):
     text = (blank / "AGENTS.md").read_text()
     assert "docs/" not in text and ".md)" not in text and "uv run" not in text
     for must in ("xds guide", "xds model library", "xds screen add", "xds fonts fetch",
-                 "data-xds-repeat", "\"mode\": \"frame\""):
+                 "\"backdrop\"", "\"mode\": \"frame\""):
         assert must in text, must
     assert not (blank / "fonts").exists()  # fonts come from the xds font library
 
@@ -130,27 +130,35 @@ def test_init_with_a_custom_size(tmp_path):
     assert fmt == {"width": 1440, "height": 1080} and proj.load(root).ok
 
 
-def _text(id, **data):
-    return {"id": id, "name": id, "layer": "type", "box": {"x": 5, "y": 0, "w": 50, "h": 10},
-            "data": {"text": id, "role": "body", **data}}
+def _text(id, stack=None, **data):
+    n = {"id": id, "name": id, "layer": "type", "box": {"x": 5, "y": 0, "w": 50, "h": 10},
+         "data": {"text": id, "role": "body", **data}}
+    if stack:
+        n["layout"] = {"stack": stack}
+    return n
+
+
+def _shape(id):
+    return {"id": id, "name": id, "layer": "image", "box": {"x": 5, "y": 0, "w": 10, "h": 10},
+            "data": {"shape": "rect", "stroke": {"width": 0.5}}}
 
 
 def test_stack_anchors_and_cycles(blank):
     def add(d, nodes):
         d["brand"]["typography"]["body"] = {"level": "body", "font": "Satoshi"}
         d["fonts"] = [{"family": "Satoshi", "path": "xds:fonts/Satoshi/x.woff2"}]
-        d["slides"][0]["nodes"] = d["slides"][0]["nodes"][:1] + nodes
+        d["slides"][0]["nodes"] = nodes
 
     edit(blank, lambda d: add(d, [_text("h1"), _text("sub", stack={"below": "h1", "gap": 3}),
                                   _text("kicker", stack={"above": "h1"})]))
     assert {"STACK_ANCHOR", "STACK_CYCLE"}.isdisjoint(codes(proj.load(blank)))
 
-    edit(blank, lambda d: add(d, [_text("a", stack={"below": "gone"}),
-                                  _text("b", stack={"below": "s1-background"}),
+    edit(blank, lambda d: add(d, [_shape("logo"), _text("a", stack={"below": "gone"}),
+                                  _text("b", stack={"below": "logo"}),
                                   _text("c", stack={"below": "c"})]))
     found = [f for f in proj.load(blank).findings if f.rule == "STACK_ANCHOR"]
-    assert sorted(f.nodes[0] for f in found) == ["a", "c"]  # a background is a fine anchor (2D node)
-    assert "is not on this slide" in found[0].message and found[0].path.endswith("data.stack.below")
+    assert sorted(f.nodes[0] for f in found) == ["a", "c"]  # an image or shape is a fine anchor (2D node)
+    assert "is not on this slide" in found[0].message and found[0].path.endswith("layout.stack.below")
 
     edit(blank, lambda d: add(d, [_text("p", stack={"below": "q"}), _text("q", stack={"below": "r"}),
                                   _text("r", stack={"below": "p"})]))
@@ -159,12 +167,12 @@ def test_stack_anchors_and_cycles(blank):
 
 
 def test_layout_relations_gate(blank):
-    """`layout`: stacks on either axis (from layout or the older data.stack), align targets, cycles
-    across both, stack-vs-align conflicts and unknown groups."""
+    """`layout`: stacks on either axis, align targets, cycles across both, stack-vs-align
+    conflicts and unknown groups."""
     def add(d, nodes, groups=None):
         d["brand"]["typography"]["body"] = {"level": "body", "font": "Satoshi"}
         d["fonts"] = [{"family": "Satoshi", "path": "xds:fonts/Satoshi/x.woff2"}]
-        d["slides"][0]["nodes"] = d["slides"][0]["nodes"][:1] + nodes
+        d["slides"][0]["nodes"] = [_shape("mark"), *nodes]
         if groups is not None:
             d["slides"][0]["groups"] = groups
 
@@ -177,7 +185,7 @@ def test_layout_relations_gate(blank):
     good = [node("h1", pin={"left": {"to": "margin"}, "top": {"to": "margin", "offset": 2}}),
             node("sub", stack={"below": "h1", "gap": 3}, align=[{"node": "h1", "edge": "left"}]),
             node("logo", stack={"rightOf": "h1"}),
-            node("cta", align=[{"node": "s1-background", "edge": "bottom", "offset": -4}], fit="text",
+            node("cta", align=[{"node": "mark", "edge": "bottom", "offset": -4}], fit="text",
                  group="intro")]
     edit(blank, lambda d: add(d, good, {"intro": {"direction": "column", "gap": 2}}))
     loaded = proj.load(blank)
@@ -222,14 +230,14 @@ def test_shape_reference_checks(blank):
     for f in loaded.findings:
         by_rule.setdefault(f.rule, []).append(f)
     assert sorted(f.path for f in by_rule["UNKNOWN_COLOR"]) == [
-        "slides[0].nodes[2].data.fill", "slides[0].nodes[2].data.stroke.color"]
+        "slides[0].nodes[1].data.fill", "slides[0].nodes[1].data.stroke.color"]
     assert [f.nodes for f in by_rule["SHAPE_INVISIBLE"]] == [["ghost"]]
     assert by_rule["SHAPE_INVISIBLE"][0].severity == "warn"
-    assert by_rule["SHAPE_PARAM_UNKNOWN"][0].path == "slides[0].nodes[4].data.params.sweep"
+    assert by_rule["SHAPE_PARAM_UNKNOWN"][0].path == "slides[0].nodes[3].data.params.sweep"
     assert "angle" in by_rule["SHAPE_PARAM_UNKNOWN"][0].fix
     assert not loaded.ok   # the unknown colors are errors
     # warnings alone keep the project valid
-    edit(blank, lambda d: d["slides"][0]["nodes"].pop(2))
+    edit(blank, lambda d: d["slides"][0]["nodes"].pop(1))
     loaded = proj.load(blank)
     assert loaded.ok and {f.rule for f in loaded.findings} == {"SHAPE_INVISIBLE", "SHAPE_PARAM_UNKNOWN"}
 
@@ -240,7 +248,7 @@ def test_master_nodes_are_checked_and_shown(blank):
     def add(d):
         d["brand"]["typography"]["body"] = {"level": "body", "font": "Satoshi"}
         d["fonts"] = [{"family": "Satoshi", "path": "xds:fonts/Satoshi/x.woff2"}]
-        bg = d["slides"][0]["nodes"].pop(0)
+        bg = _shape("frame")
         d["master"] = {"nodes": [
             bg,
             {"id": "footer", "layer": "type", "box": {"x": 5, "y": 90, "w": 50, "h": 5},
@@ -260,16 +268,17 @@ def test_master_nodes_are_checked_and_shown(blank):
     assert ("UNKNOWN_COLOR", "master.nodes[2].data.color") in found
     assert ("STACK_ANCHOR", "master.nodes[2].layout.stack.below") in found   # a master anchors to masters only
     assert ("GROUP_UNKNOWN", "master.nodes[2].layout.group") in found
-    assert not any(f.rule == "ALIGN_TARGET" for f in loaded.findings)       # footer aligns with the master background
+    assert not any(f.rule == "ALIGN_TARGET" for f in loaded.findings)       # footer aligns with the master frame
     p = Project.model_validate(loaded.raw)
-    assert [n.id for n in p.effective_nodes(p.slides[0])] == ["s1-background", "footer", "bad", "t-on-slide"]
+    assert [n.id for n in p.effective_nodes(p.slides[0])] == ["frame", "footer", "bad", "t-on-slide"]
     assert p.effective_nodes(p.slides[1]) == []
     p.slides[1].master = ["footer"]
-    assert [n.id for n in p.effective_nodes(p.slides[1])] == ["s1-background", "bad"]
+    assert [n.id for n in p.effective_nodes(p.slides[1])] == ["frame", "bad"]
 
 
 def test_master_ids_must_be_unique_across_slides(blank):
     def add(d):
-        d["master"] = {"nodes": [dict(d["slides"][0]["nodes"][0])]}
+        d["slides"][0]["nodes"] = [_shape("mark")]
+        d["master"] = {"nodes": [_shape("mark")]}
     edit(blank, add)
     assert codes(proj.load(blank)) == ["SCHEMA_INVALID"]

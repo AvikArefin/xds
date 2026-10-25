@@ -52,7 +52,7 @@ class Block:
     layer: str
     rect: R
     node: MeasuredNode | None = None
-    ids: list[str] = field(default_factory=list)  # node ids (several for the subject)
+    ids: list[str] = field(default_factory=list)
     flow_group: str | None = None  # the source node's `layout.group` (a flow group), when set
 
     @property
@@ -163,21 +163,11 @@ class MeasuredSlide:
         return min(levels, key=LEVEL_RANK.__getitem__) if levels else None
 
     @cached_property
-    def subject_block(self) -> Block | None:
-        if not self.measure.subject or not self.render_nodes:
-            return None
-        ids = [n.id for n in self.render_nodes]
-        return Block("subject", " + ".join(self.name(i) for i in ids), "render",
-                     R.of(self.measure.subject.bounds), None, ids)
-
-    @cached_property
     def blocks(self) -> list[Block]:
-        """Every visible non-ground element: text blocks, images, and the subject as one block."""
-        out = [Block(n.id, self.name(n.id), n.layer, self.ink(n), n, [n.id], self._flow_group(n.id))
-               for n in self.measure.nodes if n.layer in ("type", "image") and (n.lines or n.layer == "image")]
-        if self.subject_block:
-            out.append(self.subject_block)
-        return out
+        """Every visible 2D element: text blocks and images. The scene behind them is not a block:
+        it is the background, product and backdrop together."""
+        return [Block(n.id, self.name(n.id), n.layer, self.ink(n), n, [n.id], self._flow_group(n.id))
+                for n in self.measure.nodes if n.layer in ("type", "image") and (n.lines or n.layer == "image")]
 
     # --- pixels ----------------------------------------------------------------------------
     def _load(self, rel: str | None, mode: str) -> np.ndarray | None:
@@ -199,7 +189,8 @@ class MeasuredSlide:
 
     @cached_property
     def background(self) -> np.ndarray | None:
-        """The composite without the type layer, RGB float 0..1 (contrast is sampled here)."""
+        """The composite without the type layer (the scene and the images), RGB float 0..1:
+        contrast is sampled here."""
         return self._load(self.measure.background_only, "RGB")
 
     def mask(self, layer: str) -> np.ndarray | None:
@@ -208,14 +199,6 @@ class MeasuredSlide:
         if key not in self.memo:
             self.memo[key] = self._load(self.measure.layers.get(layer), "L")
         return self.memo[key]
-
-    @cached_property
-    def subject_mask(self) -> np.ndarray | None:
-        """The 3D subject's silhouette (render layer alpha, without shadows), boolean."""
-        if not self.measure.subject:
-            return None
-        m = self.mask("render")
-        return None if m is None else m > 0.5
 
     @cached_property
     def lightness(self) -> np.ndarray | None:
@@ -281,7 +264,8 @@ class MeasuredSlide:
         return None
 
     def move_fix(self, node_id: str, dx: float = 0.0, dy: float = 0.0) -> str:
-        """A concrete edit that moves a node by (dx, dy) px: its box.x/box.y, or camera.x/y."""
+        """A concrete edit that moves a 2D node by (dx, dy) px: its box.x/box.y (a stacked block's
+        gap along its stack axis)."""
         src = self.source(node_id)
         if src is not None and getattr(src, "box", None) is not None:
             where = self._stack_of(src)
@@ -299,31 +283,19 @@ class MeasuredSlide:
             elif dy:
                 parts.append(f"box.y to {src.box.y + 100 * dy / self.height:.1f}")
             return f"Set '{self.name(node_id)}' " + " and ".join(parts) if parts else "No move needed"
-        cam = self.camera()
-        if cam is None:
-            return f"Move the subject {dx:+.0f}px, {dy:+.0f}px (free camera: adjust camera.target)"
-        parts = [f"camera.{axis} to {cam[axis] + 100 * d / size:.1f}"
-                 for axis, d, size in (("x", dx, self.width), ("y", dy, self.height)) if d]
-        return "Set " + " and ".join(parts) if parts else "No move needed"
-
-    def camera_height_fix(self, factor: float) -> str:
-        cam = self.camera()
-        if cam is None:
-            return "switch to camera.mode 'frame' and set camera.height"
-        return f"camera.height to {max(1.0, min(200.0, cam['height'] * factor)):.0f}"
+        return f"Move '{self.name(node_id)}' {dx:+.0f}px, {dy:+.0f}px"
 
     # --- structured fixes (the same values as the texts above, as `Edit`s) ------------------
     def _stack_of(self, src: Any) -> tuple[str, Any] | None:
-        """Where the node's stack is written (`layout.stack` wins over `data.stack`) and the stack."""
+        """Where the node's stack is written (`layout.stack`) and the stack."""
         layout = getattr(src, "layout", None)
         if layout is not None and getattr(layout, "stack", None) is not None:
             return "layout.stack", layout.stack
-        stack = getattr(getattr(src, "data", None), "stack", None)
-        return ("data.stack", stack) if stack is not None else None
+        return None
 
     def move_edits(self, node_id: str, dx: float = 0.0, dy: float = 0.0) -> list[Edit]:
-        """The edits behind `move_fix`: box.x / box.y (a stacked block's gap along its stack axis),
-        or camera.x / camera.y for the subject. Values match the text to the same rounding."""
+        """The edits behind `move_fix`: box.x / box.y (a stacked block's gap along its stack axis).
+        Values match the text to the same rounding."""
         src = self.source(node_id)
         edits: list[Edit] = []
         if src is not None and getattr(src, "box", None) is not None:
@@ -341,21 +313,4 @@ class MeasuredSlide:
                 edits.append(Edit(node_id=node_id, path=f"{where[0]}.gap", value=round(gap * 4) / 4))
             elif dy:
                 edits.append(Edit(node_id=node_id, path="box.y", value=round(src.box.y + 100 * dy / self.height, 1)))
-            return edits
-        cam = self.camera()
-        if cam is None:
-            return []
-        for axis, d, size in (("x", dx, self.width), ("y", dy, self.height)):
-            if d:
-                edits.append(Edit(path=f"camera.{axis}", value=round(cam[axis] + 100 * d / size, 1)))
         return edits
-
-    def camera_height_edits(self, factor: float) -> list[Edit]:
-        cam = self.camera()
-        if cam is None:
-            return []
-        return [Edit(path="camera.height", value=float(f"{max(1.0, min(200.0, cam['height'] * factor)):.0f}"))]
-
-    def lighting_edits(self, delta: float) -> list[Edit]:
-        b = self.project.slide_lighting(self.slide).brightness
-        return [Edit(path="lighting.brightness", value=round(max(-1.0, min(1.0, b + delta)), 1))]

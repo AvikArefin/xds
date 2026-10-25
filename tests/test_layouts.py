@@ -65,7 +65,6 @@ def test_every_layout_applies_in_every_mode_and_orientation(blank, mode, orient)
         assert report["orientation"] == orient
         assert gate(blank, out) == [], (item["id"], mode, orient)
         slide = next(s for s in out["slides"] if s["id"] == report["slide"])
-        assert any(n["layer"] == "ground" for n in slide["nodes"])   # the background came along
         ids = [n["id"] for n in slide["nodes"]]
         assert len(ids) == len(set(ids))
 
@@ -109,15 +108,17 @@ def test_replace_and_new(blank):
     out, r = layouts.apply(doc, "s1", "hero-left", mode="replace")
     slide = out["slides"][0]
     assert r["replaced"] == ["old"] and "g" not in (slide.get("groups") or {}) and "intro" in slide["groups"]
-    assert [n["id"] for n in slide["nodes"] if n["layer"] in ("ground", "render")] == ["s1-background", "obj"]
-    assert r["subject"]["node"] == "obj" and slide["nodes"][1]["data"]["place"] == {"x": 72, "y": 58, "height": 55}
+    assert [n["id"] for n in slide["nodes"] if n["layer"] == "render"] == ["obj"]   # the scene stays
+    obj = next(n for n in slide["nodes"] if n["id"] == "obj")
+    assert r["subject"]["node"] == "obj" and obj["data"]["place"] == {"x": 72, "y": 58, "height": 55}
 
+    doc["slides"][0]["backdrop"] = {"kind": "sweep"}
     out, r = layouts.apply(doc, "s1", "hero-centered", mode="new")
     assert [s["id"] for s in out["slides"]] == ["s1", "s2"] and r["slide"] == "s2"
     s2 = out["slides"][1]
-    assert s2["nodes"][0]["layer"] == "ground" and s2["nodes"][0]["id"] == "s2-background"
+    assert s2["backdrop"] == {"kind": "sweep"}   # the new slide stands in front of the same backdrop
     assert any("add a model" in n for n in r["notes"])
-    assert out["slides"][0]["nodes"][1]["id"] == "old"   # the source slide is untouched
+    assert out["slides"][0]["nodes"][0]["id"] == "old"   # the source slide is untouched
 
 
 def test_group_variants_follow_the_orientation(blank):
@@ -182,7 +183,7 @@ def test_cli_list_show_apply_and_init(blank, tmp_path, capsys):
     ready(blank)
     assert cli.main(["--json", "layout", "apply", str(blank), "carousel-page", "--dry-run"]) == 0
     r = json.loads(capsys.readouterr().out)
-    assert r["dryRun"] and not r["written"] and len(json.loads((blank / "project.json").read_text())["slides"][0]["nodes"]) == 1
+    assert r["dryRun"] and not r["written"] and len(json.loads((blank / "project.json").read_text())["slides"][0]["nodes"]) == 0
     assert cli.main(["--json", "layout", "apply", str(blank), "carousel-page", "--mode", "new"]) == 0
     r = json.loads(capsys.readouterr().out)
     assert r["written"] and r["slide"] == "s2"

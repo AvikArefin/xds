@@ -92,31 +92,13 @@ def test_text_clipped(tmp_path):
     assert rules_of(c.run())["TEXT_CLIPPED"][0].severity == "error"
 
 
-def test_text_over_subject_tiers(tmp_path):
+def test_text_over_image(tmp_path):
     c = Case(tmp_path)
-    c.product(300, 400, 500, 700)
-    c.text("big", 350, 600, ["ON IT"], size=120, level="display", widths=[300], color="#ffffff")
-    f = rules_of(c.run())["TEXT_OVER_SUBJECT"][0]
-    assert f.severity == "error" and "bottle" in f.nodes
-
-
-def test_subject_masked_and_text_over_image(tmp_path):
-    c = Case(tmp_path)
-    c.product(300, 400, 500, 700)
-    c.image("photo", 280, 380, 400, 500)  # image layer is above render by default
+    c.image("photo", 280, 380, 400, 500)
     c.text("cap", 300, 420, ["Photo credit here"], size=40, level="subhead", widths=[340], color="#ffffff",
            weight=500)
     found = rules_of(c.run())
-    assert found["SUBJECT_MASKED"][0].severity == "error"
-    assert "photo" in found["SUBJECT_MASKED"][0].nodes
     assert found["TEXT_OVER_IMAGE"][0].severity == "error"
-
-
-def test_subject_cropped(tmp_path):
-    c = Case(tmp_path)
-    c.product(300, 600, 500, 750, box=(300, 600, 500, 800))  # 50 px of 800 below the canvas
-    f = rules_of(c.run())["SUBJECT_CROPPED"][0]
-    assert f.severity == "warn" and f.measured["edges"] == ["bottom"] and f.measured["cropPct"] < 25
 
 
 # --- spacing -----------------------------------------------------------------------------------
@@ -230,14 +212,6 @@ def test_low_contrast_uses_displayed_size(tmp_path):
     assert f.expected["lcMin"] == 75 and 60 < f.measured["lc"] < 66
 
 
-def test_busy_background(tmp_path):
-    c = Case(tmp_path)
-    rng = np.random.default_rng(1)
-    c.bg[180:300, 40:600] = (rng.random((120, 560, 1)) * 255).astype(np.uint8)
-    c.text("title", 64, 200, ["Noisy"], size=72, widths=[300], color="#ffffff")
-    assert "BUSY_BACKGROUND" in rules_of(c.run())
-
-
 def test_decorative_invisible(tmp_path):
     c = Case(tmp_path)
     c.text("deco", 64, 600, ["BIG"], size=200, level="display", widths=[400], color="#fafafa", decorative=True)
@@ -273,72 +247,6 @@ def test_crowded_and_too_many_elements(tmp_path):
     assert "CROWDED" in found and "TOO_MANY_ELEMENTS" in found
 
 
-def test_attention_on_background(tmp_path):
-    c = Case(tmp_path)
-    rng = np.random.default_rng(0)
-    c.bg[900:1300, 50:500] = (rng.random((400, 450, 1)) * 255).astype(np.uint8)
-    c.text("title", 64, 96, ["Fresh every"], size=72, widths=[440])
-    c.product(600, 520, 300, 500, color="#c0c0c0")
-    assert "ATTENTION_ON_BACKGROUND" in rules_of(c.run())
-
-
-# --- subject -----------------------------------------------------------------------------------
-
-def test_subject_too_small(tmp_path):
-    c = Case(tmp_path)
-    c.product(480, 600, 120, 200, camera={"mode": "frame", "height": 20})
-    f = rules_of(c.run())["SUBJECT_TOO_SMALL"][0]
-    assert f.measured["heightPct"] < 30 and f.fix.startswith("Set camera.height")
-
-
-def test_subject_too_large(tmp_path):
-    c = Case(tmp_path)
-    c.product(300, 100, 480, 1150)
-    assert "SUBJECT_TOO_LARGE" in rules_of(c.run())
-
-
-def test_subject_overexposed(tmp_path):
-    c = Case(tmp_path, background="#404040")
-    c.product(340, 400, 400, 600, color="#ffffff")
-    f = rules_of(c.run())["SUBJECT_OVEREXPOSED"][0]
-    assert "lighting.brightness to -0.3" in f.fix
-
-
-def test_subject_underexposed(tmp_path):
-    c = Case(tmp_path, background="#e0e0e0")
-    c.product(340, 400, 400, 600, color="#000000")
-    assert "SUBJECT_UNDEREXPOSED" in rules_of(c.run())
-
-
-def test_subject_low_separation(tmp_path):
-    c = Case(tmp_path, background="#808080")
-    c.product(340, 400, 400, 600, color="#828282")
-    assert "SUBJECT_LOW_SEPARATION" in rules_of(c.run())
-
-
-def test_subject_close_to_text(tmp_path):
-    c = Case(tmp_path)
-    c.product(340, 500, 400, 600)
-    c.text("title", 340, 500 - 79.2 - 4, ["Close"], size=72, widths=[250])
-    assert "SUBJECT_CLOSE_TO_TEXT" in rules_of(c.run())
-
-
-def test_screen_rules(tmp_path):
-    c = Case(tmp_path)
-    c.product(440, 500, 200, 400)
-    c.project_screens.append({"id": "app", "path": "screens/app/index.html", "width": 393, "height": 852,
-                              "scale": 1})
-    c.screens.append({"screenId": "app", "objectId": "bottle", "mesh": "Screen",
-                      "rect": {"x": 450, "y": 510, "w": 180, "h": 380}, "displayedWidth": 600})
-    c.screens[0]["displayedWidth"] = 180
-    found = rules_of(c.run())
-    assert "SCREEN_DETAIL_TOO_SMALL" in found  # 16 px × 180/393 ≈ 7 px < readable(9) ≈ 25 px
-    c.screens[0]["displayedWidth"] = 700
-    c.screens[0]["rect"]["w"] = 700
-    found = rules_of(c.run())
-    assert found["SCREEN_LOW_RES"][0].fix == "Set screens[0].scale to 2.7"
-
-
 # --- fixes that name the right knob --------------------------------------------------------------
 
 def test_low_contrast_names_the_size_band_and_a_size_that_passes(tmp_path):
@@ -363,9 +271,9 @@ def test_moving_a_stacked_block_changes_its_gap(tmp_path):
     c = Case(tmp_path)  # u = 8
     c.text("title", 64, 200, ["Big title"], size=72, widths=[400])  # ink 200..279.2
     c.text("sub", 64, 285, ["Small print"], size=40, level="subhead", widths=[300], weight=500)
-    c.nodes[-1]["data"]["stack"] = {"below": "title", "gap": 0.75}
+    c.nodes[-1]["layout"] = {"stack": {"below": "title", "gap": 0.75}}
     f = rules_of(c.run())["TEXT_CROWDED"][0]
-    assert "data.stack.gap to" in f.fix and "box.y" not in f.fix
+    assert "layout.stack.gap to" in f.fix and "box.y" not in f.fix
 
 
 def test_text_clipped_gives_the_box_height_the_text_needs(tmp_path):
@@ -400,15 +308,6 @@ def test_stacked_block_edit_is_its_gap(tmp_path):
     (e,) = f.edits
     assert e.node_id == "b" and e.path == "layout.stack.gap" and "layout.stack.gap to" in f.fix
     assert abs(e.value - 3) < 1e-9  # 24 px = 3u
-
-
-def test_subject_and_lighting_edits_are_slide_level(tmp_path):
-    c = Case(tmp_path)
-    c.product(480, 600, 120, 300)  # 22 % of the height: SUBJECT_TOO_SMALL
-    f = rules_of(c.run())["SUBJECT_TOO_SMALL"][0]
-    (e,) = f.edits
-    assert e.node_id is None and e.slide_id == "s1" and e.path == "camera.height"
-    assert f"camera.height to {e.value:.0f}" in f.fix
 
 
 def test_advice_only_fixes_have_no_edits(tmp_path):

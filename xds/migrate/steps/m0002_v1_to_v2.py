@@ -381,6 +381,10 @@ def _node(n: dict[str, Any], renames: dict[str, dict[str, str]], lift: dict[str,
 
 
 _TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.S)
+# The names v2/v3 design expressions reserved (their context and functions); v4 has no designs,
+# but a v1 file passes through v2 and v3 on its way, so its designs are made valid for them.
+BUILTINS = {"width", "height", "subject", "brand", "n", "min", "max", "clamp", "round", "floor", "ceil",
+            "abs", "sin", "cos", "sqrt", "pow", "lerp", "cond", "tone", "shade", "mix", "alpha", "hue"}
 _META = re.compile(r'(<metadata id="xds-design">)(.*?)(</metadata>)', re.S)
 
 
@@ -388,8 +392,6 @@ def _fix_designs(designs: dict[str, str], report: Any) -> dict[str, dict[str, st
     """Rename design params that clash with v2 built-in names (width, height, subject, …) in the
     SVG, and return {design: {old: new}} so node values follow."""
     import json
-
-    from ...designs import RESERVED as BUILTINS
 
     renames: dict[str, dict[str, str]] = {}
     for design_id, text in designs.items():

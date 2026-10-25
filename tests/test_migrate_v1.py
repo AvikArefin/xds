@@ -102,8 +102,8 @@ def v1(tmp_path, monkeypatch, fetched):
 def test_v1_migrates_to_a_valid_project(v1, fetched):
     rep = migrate.run(v1)
     assert rep["ok"] and rep["written"]
-    assert rep["steps"] == ["m0002_v1_to_v2", "m0003_ground_paints_canvas"]
-    assert rep["fromVersion"] == "1.0" and rep["toVersion"] == 3
+    assert rep["steps"] == ["m0002_v1_to_v2", "m0003_ground_paints_canvas", "m0004_scene_paints_backdrop"]
+    assert rep["fromVersion"] == "1.0" and rep["toVersion"] == 4
     assert sorted(fetched) == ["Clash Display", "Satoshi"]
     assert json.loads((v1 / rep["backup"]).read_text())["schemaVersion"] == "1.0"
     loaded = proj.load(v1)
@@ -111,11 +111,12 @@ def test_v1_migrates_to_a_valid_project(v1, fetched):
     p = loaded.project
     assert p.id == "old-project" and p.format.preset == "instagram-portrait"
     assert [s.id for s in p.slides] == ["s1", "s2"]  # ordered by v1 `order`
-    # s1's full-canvas design already hid the page color; s2 gets a solid ground in it
-    assert [n.layer for n in p.slides[0].nodes][0] == "ground"
-    back = p.slides[1].nodes[0]
-    assert (back.data.design, back.data.values) == ("solid", {"color": "night"})
-    assert (v1 / "designs" / "solid.svg").exists()
+    # s2's page color became the backdrop (via a solid ground, v3); s1's design has no color to
+    # carry over, so it shows the project's backdrop, and the report says so
+    assert p.backdrop.kind == "solid" and p.backdrop.color == "night" and p.slides[0].backdrop is None
+    assert all(n.layer != "ground" for s in p.slides for n in s.nodes)
+    assert any("no color found in design 'haze'" in n for n in rep["notes"])
+    assert not (v1 / "designs").exists()
 
 
 def test_v1_typography_keeps_the_v1_look(v1):
@@ -136,7 +137,7 @@ def test_v1_nodes_scene_camera_and_light(v1):
     p = proj.load(v1).project
     s1 = p.slides[0]
     by_id = {n.id: n for n in s1.nodes}
-    assert by_id["g1"].data.values == {"widthParam": 40, "glow": 0.2}
+    assert "g1" not in by_id   # grounds are gone: the scene renderer draws the backdrop
     t1 = by_id["t1"]
     assert (t1.box.x, t1.box.w, t1.box.rotation, t1.box.opacity) == (8, 84, 5, 0.5)
     assert (t1.data.align, t1.data.valign, t1.data.color) == ("center", "middle", "accent")
@@ -156,20 +157,15 @@ def test_v1_nodes_scene_camera_and_light(v1):
     assert objs["drone"].kind == "model" and objs["drone"].asset == "drone-glb"
     assert objs["cube"].kind == "box" and objs["cube"].pose.position == (1, -1, 0)
     assert objs["cube"].material == "red" and p.materials[0].color == "#ff0000"
-    img = p.slides[1].nodes[1]  # nodes[0] is the solid background m0003 added
+    img = p.slides[1].nodes[0]
     assert img.data.asset == "photo" and img.data.fit == "contain"
-    assert "designs/haze.svg" in rep["files"]
+    assert "designs/haze.svg" in rep["retired"]
 
 
-def test_v1_design_param_clash_is_renamed(v1):
+def test_v1_designs_are_kept_in_the_backup(v1):
     migrate.run(v1)
-    text = (v1 / "designs" / "haze.svg").read_text()
-    assert '"name": "widthParam"' in text and 'width="{{widthParam}}"' in text
-    assert 'opacity="{{glow * 2}}"' in text
     backups = list((v1 / migrate.BACKUP_DIR).glob("*/designs/haze.svg"))
-    assert backups and "{{width}}" in backups[0].read_text()
-    from xds import designs
-    assert designs.load_all(v1)["haze"].get("error") is None
+    assert backups and backups[0].read_text() == HAZE   # the file as it was, not a half-migrated copy
 
 
 def test_v1_dry_run_touches_nothing(v1, fetched):

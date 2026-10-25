@@ -12,8 +12,8 @@ spacing units; the only percentages are widths a relation does not decide. Nodes
 level is reported with the exact role to add, or added with `add_roles`), gives the nodes
 project-unique ids, remaps the relations between them, and writes the result onto a slide:
 
-- `new`: a slide after the given one, with the previous slide's background;
-- `replace`: the slide's text, image and shape nodes are replaced (its background and 3D stay);
+- `new`: a slide after the given one (it shows the project's backdrop);
+- `replace`: the slide's text, image and shape nodes are replaced (its scene stays);
 - `fill`: the slide's text nodes keep their words and take the slot layout of their level;
   slots nobody fills are created with placeholder text; other nodes stay where they are.
 """
@@ -222,16 +222,9 @@ def apply(doc: dict[str, Any], slide_id: str, layout_id: str, *, mode: str = "fi
         while new_id in taken_slides:
             n += 1
             new_id = f"s{n}"
-        background = None
-        master_bg = any(_covers(nd) for nd in (doc.get("master") or {}).get("nodes", []))
-        if not master_bg:
-            background = next((nd for nd in slide.get("nodes", []) if _covers(nd)), None)
         target: dict[str, Any] = {"id": new_id, "name": f"Slide {len(slides) + 1}", "nodes": []}
-        if background:
-            bg = copy.deepcopy(background)
-            bg["id"] = _fresh_id(f"{new_id}-background", _all_node_ids(doc))
-            bg["name"] = background.get("name") or "Background"
-            target["nodes"].append(bg)
+        if slide.get("backdrop"):
+            target["backdrop"] = copy.deepcopy(slide["backdrop"])
         slides.insert(ref_index + 1, target)
         report["slide"] = new_id
     elif mode == "replace":
@@ -363,12 +356,6 @@ def apply(doc: dict[str, Any], slide_id: str, layout_id: str, *, mode: str = "fi
 
     Project.model_validate(doc)  # a ValidationError here is a bug in the layout or in this module
     return doc, report
-
-
-def _covers(n: dict[str, Any]) -> bool:
-    b = n.get("box") or {}
-    return (n.get("layer") == "ground" and not n.get("hidden") and b.get("x", 1) <= 0 and b.get("y", 1) <= 0
-            and b.get("x", 0) + b.get("w", 0) >= 100 and b.get("y", 0) + b.get("h", 0) >= 100)
 
 
 def apply_project(root: Path, layout_id: str, *, slide: str | None = None, mode: str = "fill",

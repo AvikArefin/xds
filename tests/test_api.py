@@ -18,7 +18,7 @@ def client(blank):
 
 def test_get_project(client):
     d = client.get("/api/project").json()
-    assert d["ok"] and d["apiVersion"] == 2 and not d["readOnly"]
+    assert d["ok"] and d["apiVersion"] == 3 and not d["readOnly"]
     assert d["check"] == {"ok": True, "findings": []}
     assert d["guide"]["m"] == 64 and d["project"]["slides"][0]["id"] == "s1"
 

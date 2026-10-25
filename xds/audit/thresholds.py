@@ -36,12 +36,8 @@ KEYS: list[Key] = [
     # --- collision ---------------------------------------------------------------------------
     Key("crowdedGap", _c(0.5), "Two text blocks need a gap of at least half the smaller font "
         "size (and at least u); less reads as a tangent, not a choice.", "× size"),
-    Key("textOver", _c([2, 15]), "Share of a block's text ink over the subject or an image: a few "
+    Key("textOver", _c([2, 15]), "Share of a block's text ink over an image: a few "
         "percent is an ascender grazing it (warn); over 15 % the text sits on it (error).", "%"),
-    Key("subjectMasked", _c([10, 30]), "Share of the subject's silhouette hidden by layers above "
-        "it: 10 % starts to hide the product, 30 % loses it.", "%"),
-    Key("subjectCrop", _c(25), "A crop smaller than a quarter of the subject looks accidental; "
-        "a bigger one reads as deliberate.", "%"),
     Key("edgeKiss", lambda g: g.u / 2, "Edges closer than half a unit look tangent, not spaced.", "px"),
     # --- spacing -----------------------------------------------------------------------------
     Key("alignNearMiss", lambda g: [1, g.u / 2], "Edges 1 px to u/2 apart look like a failed "
@@ -89,18 +85,7 @@ KEYS: list[Key] = [
     Key("contrast.worst", _c(10), "Each line is judged at its worst 10 % of background pixels, "
         "so a gradient counts at its weakest point.", "%"),
     Key("contrast.decorative", _c(30), "Decorative text below Lc 30 is close to invisible.", "Lc"),
-    Key("busy.lumStd", _c(0.12), "Lightness std-dev above 0.12 under text means texture strong "
-        "enough to fight the letterforms.", "OKLab L"),
-    Key("busy.edgeDensity", _c(0.15), "More than 15 % edge pixels under text is visual noise.",
-        "ratio"),
-    Key("busy.edgeStep", _c(0.10), "A pixel is an edge when the Sobel lightness gradient is "
-        "above 0.10 (a visible step).", "OKLab L"),
     # --- composition -------------------------------------------------------------------------
-    Key("attention.top", _c(5), "The 5 % most salient pixels are where the eye lands first.", "%"),
-    Key("attention.share", _c(50), "At least half of them should fall on the subject or the "
-        "top-level text.", "%"),
-    Key("attention.split", _c(0.8), "Two salient regions within 20 % of each other's strength "
-        "compete for the first look.", "ratio"),
     Key("kickerGap", _c(1.5), "A smaller block directly above the top block, within 1.5 of its "
         "line heights, is a kicker and reads with it.", "× line height"),
     Key("positionNearMiss", _c([2, 5]), "A center 2–5 % of s off the canvas center or a third "
@@ -110,28 +95,6 @@ KEYS: list[Key] = [
     Key("crowded", _c(65), "Content covering over 65 % of the content area leaves no negative "
         "space.", "%"),
     Key("blocks", lambda g: g.budget["blocks"], "Working memory holds about 7 things.", "count"),
-    # --- subject -----------------------------------------------------------------------------
-    Key("subject.height", lambda g: list(g.subject_height), "A hero under 30 % of the canvas "
-        "height is lost; over 75 % leaves no room for anything else.", "%"),
-    Key("subject.highlightL", _c(0.98), "OKLab L above 0.98 is clipped white: no detail left.",
-        "OKLab L"),
-    Key("subject.overexposed", _c(2), "More than 2 % clipped silhouette pixels is visible as "
-        "blown highlights.", "%"),
-    Key("subject.darkMedian", _c(0.18), "A median lightness under 0.18 is a dark product…",
-        "OKLab L"),
-    Key("subject.blackL", _c(0.05), "…and pixels below 0.05 are crushed to black…", "OKLab L"),
-    Key("subject.blackShare", _c(25), "…when more than 25 % of them are crushed, the product "
-        "reads as a hole.", "%"),
-    Key("subject.separation", _c(15), "The silhouette edge needs Lc ≥ 15 against what is just "
-        "behind it to separate from the background.", "Lc"),
-    Key("subject.textGap", lambda g: g.u, "Keep at least one unit of air between the product and "
-        "text.", "px"),
-    Key("screen.bodyPx", _c(16), "Phone UI body text is 15–17 CSS px; the audit assumes 16 for "
-        "a screen's body text.", "px"),
-    Key("screen.readable", _c(9), "Screen body text must display at ≥ 9 px on the device to be "
-        "read as text rather than texture.", "px"),
-    Key("screen.texelRatio", _c(1.5), "Fewer than 1.5 texture pixels per slide pixel looks soft.",
-        "ratio"),
     # --- expression (design-rules §8) --------------------------------------------------------
     Key("expression.maxTreatments", _c(2), "A slide carries at most two kinds of treatment (skew, "
         "outline, extrusion, repeat, plate, rotation, ornaments); more reads as effects.", "count"),

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 import numpy as np
 
-from ..contrast import line_score, oklab_l
+from ..contrast import line_score
 from ..geometry import R
 from ...models import Edit
 from ..registry import Hit, rule
@@ -116,37 +116,6 @@ def low_contrast_marginal(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
         w = _worst_line(s, t, n)
         if w and w["lcMin"] <= w["lc"] < w["lcMin"] + t["contrast.marginal"]:
             yield _contrast_hit(s, t, n, w, "warn")
-
-
-@rule("BUSY_BACKGROUND", family=FAMILY, severity="warn",
-      thresholds=("busy.lumStd", "busy.edgeDensity", "busy.edgeStep"))
-def busy_background(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """Keep the background quiet behind text: texture fights the letterforms.
-
-    Under each text block: OKLab lightness std-dev, and the share of Sobel edge pixels.
-    """
-    if s.background is None:
-        return
-    for n in s.reading_text:
-        ink = s.ink(n)
-        patch = s.pixels(s.background, ink)
-        if patch is None or min(patch.shape[:2]) < 3:
-            continue
-        L = oklab_l(patch)
-        std = float(L.std())
-        gx = (L[:-2, 2:] + 2 * L[1:-1, 2:] + L[2:, 2:] - L[:-2, :-2] - 2 * L[1:-1, :-2] - L[2:, :-2]) / 4
-        gy = (L[2:, :-2] + 2 * L[2:, 1:-1] + L[2:, 2:] - L[:-2, :-2] - 2 * L[:-2, 1:-1] - L[:-2, 2:]) / 4
-        edges = float((np.hypot(gx, gy) > t["busy.edgeStep"]).mean())
-        if std <= t["busy.lumStd"] and edges <= t["busy.edgeDensity"]:
-            continue
-        yield Hit(
-            nodes=[n.id], region=ink,
-            message=f"The background behind '{s.name(n.id)}' is busy (lightness std {std:.2f}, edges {edges:.0%}).",
-            measured={"lumStd": round(std, 3), "edgeDensity": round(edges, 3)},
-            expected={"lumStdMax": t["busy.lumStd"], "edgeDensityMax": t["busy.edgeDensity"]},
-            fix="Move the block onto a calmer area, lower the ground design's texture/contrast in data.values, "
-                "or add a scrim behind the text",
-        )
 
 
 @rule("DECORATIVE_INVISIBLE", family=FAMILY, severity="info", thresholds=("contrast.decorative",))

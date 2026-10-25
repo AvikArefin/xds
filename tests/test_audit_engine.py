@@ -51,13 +51,6 @@ def test_rules_set_overrides(tmp_path):
     assert "TOO_MANY_WORDS" not in rules_of(c.run(rules={"set": {"wordsPerSlide": 50}}))
 
 
-def test_rules_set_subject_height(tmp_path):
-    c = Case(tmp_path)
-    c.product(480, 600, 120, 300)  # 22 % of the height
-    assert "SUBJECT_TOO_SMALL" in rules_of(c.run())
-    assert "SUBJECT_TOO_SMALL" not in rules_of(c.run(rules={"set": {"subject.height": [20, 85]}}))
-
-
 def test_rules_set_margin_scales(tmp_path):
     c = Case(tmp_path)
     c.text("title", 40, 300, ["Edge"], size=72, widths=[200])
@@ -95,10 +88,13 @@ def test_slide_ids_filter(tmp_path):
 
 def test_registry_catalog_and_keys():
     names = registry.rule_names()
-    assert {"TEXT_OVERLAP", "LOW_CONTRAST", "SUBJECT_TOO_SMALL", "WIDOW"} <= names
+    assert {"TEXT_OVERLAP", "LOW_CONTRAST", "WIDOW"} <= names
+    # rules that judged the 3D layer's pixels in the browser are gone (v3: Blender renders it)
+    assert not {"SUBJECT_TOO_SMALL", "SUBJECT_LOW_SEPARATION", "BUSY_BACKGROUND", "ATTENTION_ON_BACKGROUND",
+                "TEXT_OVER_SUBJECT", "UNCOVERED_CANVAS"} & names
     assert "SCREEN_ASPECT_MISMATCH" not in names  # structural, checked by models3d
     keys = registry.threshold_keys()
-    assert {"margin", "unit", "wordsPerSlide", "subject.height", "body.size"} <= keys
+    assert {"margin", "unit", "wordsPerSlide", "body.size"} <= keys
     guide = derive(Format(preset="instagram-portrait", width=1080, height=1350))
     cat = registry.catalog(guide)
     assert len(cat) == len(names)
@@ -115,7 +111,7 @@ def test_registry_catalog_and_keys():
 
 def test_every_rule_family_documented():
     assert {s.family for s in registry.RULES.values()} == {
-        "collision", "spacing", "type", "contrast", "composition", "subject", "expression"}
+        "collision", "spacing", "type", "contrast", "composition", "expression"}
 
 
 @pytest.mark.parametrize(("text", "bg", "lc"), [
@@ -129,15 +125,6 @@ def test_apca_reference_values(text, bg, lc):
 def test_wcag_ratio():
     assert float(wcag_ratio(hex_to_rgb("#000000"), hex_to_rgb("#ffffff"))) == pytest.approx(21)
     assert float(wcag_ratio(np.array([0.5, 0.5, 0.5]), np.array([0.5, 0.5, 0.5]))) == pytest.approx(1)
-
-
-def test_registry_import_is_cheap():
-    import subprocess
-    import sys
-
-    code = "import sys; import xds.audit.registry; print('cv2' in sys.modules)"
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    assert out.stdout.strip() == "False"
 
 
 def test_numpy_values_in_findings_serialize():

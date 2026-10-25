@@ -361,19 +361,11 @@ def cmd_screen(a: argparse.Namespace, out: Out) -> int:
                  + (f", {orientation}: turn the device with pose rotation z = "
                     f"{90 if a.landscape == 'left' else -90}" if orientation else "") + ")")
         return 0
-    loaded = proj.load(root, deep=False)
-    dest = root / "cache" / loaded.hash / "screens" / f"{a.id}.png"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    png = screens.render(root, a.id, dest)
+    project = proj.load(root, deep=False).require()
+    if project.screen(a.id) is None:
+        raise XdsError("UNKNOWN_SCREEN", f"No screen '{a.id}'.", status=404)
+    png = screens.ensure(root, project, [a.id])[a.id]
     out.emit({"png": str(png)}, str(png))
-    return 0
-
-
-def cmd_design(a: argparse.Namespace, out: Out) -> int:
-    from . import designs
-
-    design_id = designs.add_starter(proj.find_root(a.project), a.starter)
-    out.emit({"id": design_id}, f"added designs/{design_id}.svg")
     return 0
 
 
@@ -613,7 +605,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-open", action="store_true", help="don't open a browser tab")
     sp.add_argument("--no-vite", action="store_true", help="serve the built studio instead of Vite")
 
-    sp = add("check", cmd_check, "schema + references + designs (no browser)")
+    sp = add("check", cmd_check, "schema + references + models (no browser, no Blender)")
     sp.add_argument("project")
 
     sp = add("guide", cmd_guide, "the design numbers for this format")
@@ -664,7 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("model", cmd_model, "add or inspect a 3D model")
     msub = sp.add_subparsers(dest="model_cmd", required=True)
     m = msub.add_parser("add", parents=[common],
-                        help="register a .glb/.gltf/.dae file, or a library model by reference")
+                        help="register a .glb/.gltf file, or a library model by reference")
     m.add_argument("project")
     m.add_argument("file", nargs="?")
     m.add_argument("--library", metavar="MODEL", help="a model from `xds model library` (not copied)")
@@ -702,12 +694,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = ssub.add_parser("render", parents=[common], help="render the screen page to PNG")
     s.add_argument("project")
     s.add_argument("id")
-
-    sp = add("design", cmd_design, "background designs")
-    dsub = sp.add_subparsers(dest="design_cmd", required=True)
-    d = dsub.add_parser("add", parents=[common], help="copy a starter design into designs/")
-    d.add_argument("project")
-    d.add_argument("starter")
 
     sp = add("fonts", cmd_fonts, "font files")
     fsub = sp.add_subparsers(dest="fonts_cmd", required=True)

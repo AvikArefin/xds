@@ -100,6 +100,8 @@ def run(root: Path, *, dry_run: bool = False, conform_only: bool = False) -> dic
             if src.is_file():
                 (bdir / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), bdir / rel)
+                if src.parent != root and not any(src.parent.iterdir()):
+                    src.parent.rmdir()  # e.g. designs/, emptied by v4
         for rel, text in report.files.items():
             target = root / rel
             if target.exists():

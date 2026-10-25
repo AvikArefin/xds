@@ -23,10 +23,12 @@ def project_with_text(root):
     def fn(d):
         d["fonts"] = [{"family": "Inter", "path": "fonts/Inter/Inter.woff2", "weight": 400}]
         d["brand"]["typography"]["body"] = {"level": "body", "font": "Inter"}
-        d["slides"][0]["nodes"].append({
+        d["slides"][0]["nodes"] += [{
+            "id": "t0", "layer": "type", "box": {"x": 5, "y": 2, "w": 50, "h": 6},
+            "data": {"text": "Above", "role": "body", "size": 30}}, {
             "id": "t1", "layer": "type", "box": {"x": 5, "y": 10, "w": 50, "h": 6},
-            "layout": {"stack": {"below": "s1-background", "gap": 2}},
-            "data": {"text": "Hi", "role": "body", "size": 30}})
+            "layout": {"stack": {"below": "t0", "gap": 2}},
+            "data": {"text": "Hi", "role": "body", "size": 30}}]
     return edit_file(root, fn)
 
 

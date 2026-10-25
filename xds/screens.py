@@ -22,6 +22,7 @@ fonts) to the xds library.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -313,15 +314,42 @@ def render(root: Path, screen_id: str, out_png: Path, *, browser: Any = None) ->
     return out_png
 
 
-def ensure_rendered(root: Path, project: Project, cache_dir: Path, screen_ids: Any, *,
-                    browser: Any = None) -> dict[str, Path]:
-    """Render the given screens into `cache_dir/screens/<id>.png` unless already there."""
+def screen_key(root: Path, project: Project, screen: Screen) -> str:
+    """Everything a screen's texture depends on: its entry, its folder, the starter partials and
+    the project's fonts (the page uses them). Not the rest of the project, so editing a slide
+    never re-renders a screen."""
+    import hashlib
+
+    from .project import file_hash, resolve_asset, resolve_inside
+
+    h = hashlib.sha256(json.dumps(screen.model_dump(mode="json"), sort_keys=True).encode())
+    h.update((body_font(project) or "").encode())
+    folder = resolve_inside(root, screen.path).parent
+    for base in (folder, STARTER / "partials"):
+        for f in sorted(base.rglob("*")):
+            if f.is_file() and not f.name.startswith("."):
+                h.update(f"{f.relative_to(base).as_posix()}:{file_hash(f)}".encode())
+    for font in project.fonts:
+        try:
+            target = resolve_asset(root, font.path)
+        except Exception:
+            continue
+        if target.is_file():
+            h.update(f"{font.family}:{font.weight}:{font.italic}:{file_hash(target)}".encode())
+    return h.hexdigest()[:16]
+
+
+def ensure(root: Path, project: Project, screen_ids: Any, *, browser: Any = None) -> dict[str, Path]:
+    """Each screen's texture, rendered into `cache/screens/<id>-<key>.png` unless already there."""
     out: dict[str, Path] = {}
     for sid in dict.fromkeys(screen_ids):
-        if project.screen(sid) is None:
+        screen = project.screen(sid)
+        if screen is None:
             continue
-        png = Path(cache_dir) / "screens" / f"{sid}.png"
+        png = Path(root) / "cache" / "screens" / f"{sid}-{screen_key(root, project, screen)}.png"
         if not png.exists():
-            render(root, sid, png, browser=browser)
+            tmp = png.with_name(f".{png.name}")
+            render(root, sid, tmp, browser=browser)
+            tmp.replace(png)
         out[sid] = png
     return out

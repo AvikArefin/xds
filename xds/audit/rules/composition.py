@@ -1,4 +1,4 @@
-"""Composition and attention (design-rules §4.5)."""
+"""Composition (design-rules §4.5)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Iterator
 import numpy as np
 
 from ..geometry import R, union_all
-from ..measured import LEVEL_RANK, dilate
+from ..measured import LEVEL_RANK
 from ..registry import Hit, rule
 
 if TYPE_CHECKING:
@@ -15,92 +15,6 @@ if TYPE_CHECKING:
     from ..thresholds import Thresholds
 
 FAMILY = "composition"
-
-
-def _saliency(s: MeasuredSlide) -> np.ndarray | None:
-    if "saliency" not in s.memo:
-        from ..saliency import saliency_map
-
-        s.memo["saliency"] = None if s.image is None else saliency_map(s.image)
-    return s.memo["saliency"]
-
-
-def _ground_names(s: MeasuredSlide) -> str:
-    names = [f"'{s.name(n.id)}'" for n in s.measure.nodes if n.layer == "ground"]
-    return ", ".join(names) or "the background"
-
-
-@rule("ATTENTION_ON_BACKGROUND", family=FAMILY, severity="warn", thresholds=("attention.top", "attention.share"))
-def attention_on_background(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """The eye should land on what matters, not on the background.
-
-    Of the most salient pixels (OpenCV spectral residual), at least half should fall on the
-    subject or the top-level text.
-    """
-    sal = _saliency(s)
-    if sal is None:
-        return
-    from ..saliency import halo, top_mask
-
-    target = np.zeros(sal.shape, dtype=bool)
-    if s.subject_mask is not None:
-        target |= s.subject_mask
-    tops = [n for n in s.reading_text if n.level == s.top_level]
-    for n in tops:
-        target |= s.rect_mask(s.line_rects(n))
-    if not target.any():
-        return
-    target = dilate(target, halo(sal.shape))  # the map is coarse: count its halo as on target
-    top = top_mask(sal, t["attention.top"])
-    share = 100 * float((top & target).sum()) / max(1, int(top.sum()))
-    if share >= t["attention.share"]:
-        return
-    ys, xs = np.nonzero(top & ~target)
-    region = R.from_edges(xs.min(), ys.min(), xs.max() + 1, ys.max() + 1) if len(xs) else None
-    cam = f"set {s.camera_height_fix(1.2)}" if s.subject_block else "enlarge the top-level text"
-    yield Hit(
-        nodes=[n.id for n in tops] + (s.subject_block.ids if s.subject_block else []), region=region,
-        message=f"Only {share:.0f} % of the most eye-catching pixels are on the subject or the headline.",
-        measured={"sharePct": round(share, 1)}, expected={"sharePctMin": t["attention.share"]},
-        fix=f"Calm {_ground_names(s)} (lower its contrast/accent values in data.values), or {cam}",
-    )
-
-
-def _owner(s: MeasuredSlide, r: R) -> str | None:
-    """The block a salient region mostly lies on (allowing for the map's halo), or None."""
-    from ..saliency import halo
-
-    pad = halo((s.height, s.width))
-    for b in s.blocks:
-        hit = b.rect.expand(pad).intersect(r)
-        if hit is not None and hit.area >= 0.5 * r.area:
-            return b.id
-    return None
-
-
-@rule("ATTENTION_SPLIT", family=FAMILY, severity="info", thresholds=("attention.top", "attention.split"))
-def attention_split(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """One focal point per slide: two equally strong regions split the first look."""
-    sal = _saliency(s)
-    if sal is None:
-        return
-    from ..saliency import regions, top_mask
-
-    found = regions(top_mask(sal, t["attention.top"]), sal)
-    if len(found) < 2:
-        return
-    (ra, ma), (rb, mb) = found[:2]
-    if mb / ma < t["attention.split"] or ra.gap(rb) < 0.1 * s.guide.s:
-        return
-    owner_a, owner_b = _owner(s, ra), _owner(s, rb)
-    if owner_a is not None and owner_a == owner_b:
-        return  # two peaks on the same element are one focal point
-    yield Hit(
-        region=ra.union(rb),
-        message="Two separate regions draw the eye about equally.",
-        measured={"ratio": round(mb / ma, 2)}, expected={"ratioMax": t["attention.split"]},
-        fix="Make one of them clearly dominant: enlarge it (data.size / camera.height) or tone the other down",
-    )
 
 
 @rule("COMPETING_HEADLINES", family=FAMILY, severity="warn")
@@ -155,16 +69,16 @@ def hierarchy_order(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
 def position_near_miss(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Commit to the center or to a third.
 
-    Checks the subject's and images' centers on both axes, and centered text horizontally.
+    Checks images' centers on both axes, and centered text horizontally.
     """
     lo, hi = (v * s.guide.s / 100 for v in t["positionNearMiss"])
     lines_x = {"center": s.width / 2, "left third": s.width / 3, "right third": 2 * s.width / 3}
     lines_y = {"center": s.height / 2, "upper third": s.height / 3, "lower third": 2 * s.height / 3}
     for b in s.blocks:
         axes = []
-        if b.layer in ("render", "image") or (b.node and b.node.align == "center"):
+        if b.layer == "image" or (b.node and b.node.align == "center"):
             axes.append(("x", b.rect.cx, lines_x))
-        if b.layer in ("render", "image"):
+        if b.layer == "image":
             axes.append(("y", b.rect.cy, lines_y))
         for axis, c, lines in axes:
             name, d = min(((k, v - c) for k, v in lines.items()), key=lambda kv: abs(kv[1]))
@@ -185,15 +99,18 @@ def position_near_miss(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
 def lopsided(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Balance: the visual mass shouldn't pile up on one side.
 
-    Mass = the alpha of the non-ground layers × their lightness contrast with the background.
+    Mass = the alpha of the 2D layers (images, ornaments, type) and the products' bounds (where
+    the scene renderer says they landed) × their lightness contrast with the median background.
     """
     if s.lightness is None:
         return
     alpha = np.zeros((s.height, s.width), dtype=np.float32)
-    for layer in ("render", "image", "type"):
+    for layer in ("image", "type"):
         m = s.mask(layer)
         if m is not None:
             alpha = np.maximum(alpha, m)
+    if s.render_nodes:
+        alpha = np.maximum(alpha, s.rect_mask([R.of(n.box) for n in s.render_nodes]).astype(np.float32))
     if not alpha.any():
         return
     bg = s.lightness[alpha < 0.5]
@@ -225,9 +142,7 @@ def crowded(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Negative space is what makes a layout breathe."""
     c = s.guide.content
     area = R.from_edges(c["x0"], c["y0"], c["x1"], c["y1"])
-    covered = s.rect_mask([r for n in s.text_nodes for r in s.line_rects(n)])
-    if s.subject_mask is not None:
-        covered |= s.subject_mask
+    covered = s.rect_mask([r for n in s.text_nodes for r in s.line_rects(n)] + [R.of(n.box) for n in s.render_nodes])
     img = s.mask("image")
     if img is not None:
         covered |= img > 0.5
@@ -242,7 +157,7 @@ def crowded(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
         nodes=[i for b in s.blocks for i in b.ids], region=area,
         message=f"Content covers {pct:.0f} % of the content area.",
         measured={"coveragePct": round(pct, 1)}, expected={"coveragePctMax": t["crowded"]},
-        fix=f"Free space: {'set ' + s.camera_height_fix(0.8) if s.subject_block else 'shrink the image'}, or cut text",
+        fix="Free space: shrink the images or the product (camera.height, place.height), or cut text",
     )
 
 
@@ -253,30 +168,8 @@ def too_many_elements(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     if count <= t["blocks"]:
         return
     yield Hit(
-        nodes=[n.id for n in s.measure.nodes if n.layer != "ground"],
+        nodes=[n.id for n in s.measure.nodes],
         message=f"The slide has {count} visible blocks.",
         measured={"blocks": count}, expected={"blocksMax": t["blocks"]},
         fix=f"Remove or merge {count - t['blocks']:.0f} blocks (set hidden, or combine text into one node)",
-    )
-
-
-@rule("UNCOVERED_CANVAS", family=FAMILY, severity="error")
-def uncovered_canvas(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """Every pixel of the slide is painted on purpose: a full-canvas background sits at the back.
-
-    There is no page color under the layers, so a slide whose ground layer doesn't cover the
-    whole canvas (visible, unrotated, opaque, box 0–100 %) exports with holes.
-    """
-    from ...migrate.steps.m0003_ground_paints_canvas import covers_canvas
-
-    nodes = [n.model_dump(mode="json", by_alias=True) for n in s.project.effective_nodes(s.slide)]
-    if any(covers_canvas(n) for n in nodes):
-        return
-    grounds = [n["id"] for n in nodes if n["layer"] == "ground"]
-    yield Hit(
-        message="Nothing paints the whole canvas: parts of this slide would be empty.",
-        fix="Add a full-canvas background at the back of the ground layer, e.g. design 'solid' "
-            "(`xds design add . solid`) with box {x: 0, y: 0, w: 100, h: 100}, or make an existing "
-            "background cover the canvas.",
-        nodes=grounds,
     )

@@ -31,12 +31,6 @@ def _r(v: float) -> float:
     return round(v, 3)
 
 
-def _full_canvas(box: dict[str, Any]) -> bool:
-    e = 1e-6
-    return (box["x"] <= e and box["y"] <= e and box["x"] + box["w"] >= 100 - e
-            and box["y"] + box["h"] >= 100 - e)
-
-
 def _reproject(box: dict[str, Any], src: dict[str, float], dst: dict[str, float],
                sw: int, sh: int, dw: int, dh: int, keep_aspect: bool) -> dict[str, Any]:
     """A percent box of the source canvas → a percent box of the target canvas, with the same
@@ -90,8 +84,6 @@ def reflow(doc: dict[str, Any], target: Format) -> tuple[dict[str, Any], dict[st
             layer = node.get("layer")
             box = node.get("box")
             if layer == "render" or not isinstance(box, dict):
-                continue
-            if layer == "ground" and _full_canvas(box):
                 continue
             keep_aspect = layer == "image"
             new = _reproject(box, src, dst, sw, sh, dw, dh, keep_aspect)

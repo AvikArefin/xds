@@ -27,7 +27,7 @@ def setup(root):
             {"id": "h1", "layer": "type", "box": {"x": mx, "y": my, "w": 60, "h": 10},
              "data": {"text": "Hi", "role": "headline", "size": 84}},
             {"id": "sub", "layer": "type", "box": {"x": mx, "y": my + 12, "w": 60, "h": 6},
-             "data": {"text": "Sub", "role": "body", "scale": 0.9, "stack": {"below": "h1", "gap": 3}}},
+             "layout": {"stack": {"below": "h1", "gap": 3}}, "data": {"text": "Sub", "role": "body", "scale": 0.9}},
             {"id": "logo", "layer": "image", "box": {"x": mx, "y": 80, "w": 20, "h": 16},
              "data": {"asset": "logo", "fit": "contain"}},
         ]
@@ -56,10 +56,8 @@ def test_reflow_keeps_the_margin_aspect_and_relative_sizes(blank):
     assert node(new, "h1")["data"]["size"] == round(84 * ratio)
     assert new["brand"]["typography"]["headline"]["size"] == round(70 * ratio)
     assert new["brand"]["typography"]["body"] == {"level": "body", "font": "Inter", "scale": 1.1}
-    assert node(new, "sub")["data"]["scale"] == 0.9 and node(new, "sub")["data"]["stack"]["gap"] == 3
-    # the full-canvas background stays full
-    back = next(n for n in new["slides"][0]["nodes"] if n["layer"] == "ground")
-    assert {k: back["box"][k] for k in ("x", "y", "w", "h")} == {"x": 0, "y": 0, "w": 100, "h": 100}
+    assert node(new, "sub")["data"]["scale"] == 0.9 and node(new, "sub")["layout"]["stack"]["gap"] == 3
+    assert new["backdrop"] == doc["backdrop"]   # the scene's backdrop has no box: nothing to reflow
     assert report["summary"]["boxes"] == 3 and report["summary"]["sizes"] == 1 and report["summary"]["roles"] == 1
 
 

@@ -2,7 +2,7 @@
 
 A target is the source project reflowed to another preset (`reflow.reflow`), written as a project
 of its own under `cache/targets/<preset>/`: a `project.json`, a `target.json` record, and the
-source's `designs/`, `screens/`, `assets/` and `fonts/` mirrored by hard link (copied when the
+source's `screens/`, `assets/` and `fonts/` mirrored by hard link (copied when the
 file system refuses), so every path stays valid. Render, audit and export then run on that root
 exactly as on any project, the orientation's variants apply at render time, and an export lands
 in the **source's** `export/<stamp>-<preset>/` with the record naming the source format.

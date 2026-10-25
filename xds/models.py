@@ -11,6 +11,7 @@ design manifest, so the browser and Python share those shapes too.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, Union
 
@@ -26,10 +27,12 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
-Layer = Literal["ground", "render", "image", "type"]
-LAYERS: tuple[Layer, ...] = ("ground", "render", "image", "type")
+# The composition stack, back to front: the rendered scene (backdrop and 3D), then 2D images and
+# ornaments, then type. The order is fixed: the scene is opaque, so nothing can sit behind it.
+Layer = Literal["render", "image", "type"]
+LAYERS: tuple[Layer, ...] = ("render", "image", "type")
 Level = Literal["expressive", "display", "headline", "subhead", "body", "caption"]
 LEVELS: tuple[Level, ...] = ("expressive", "display", "headline", "subhead", "body", "caption")
 # The orientation classes a format falls in (variants and layouts are keyed by them).
@@ -69,7 +72,9 @@ def merge_variant(base: Any, patch: Any) -> Any:
             out[k] = v
     return out
 
-Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+HEX_PATTERN = r"^#[0-9a-fA-F]{6}$"
+HEX_RE = re.compile(HEX_PATTERN)
+Hex = Annotated[str, Field(pattern=HEX_PATTERN)]
 Id = Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
 Vec3 = tuple[float, float, float]
 Timestamp = Annotated[
@@ -253,16 +258,15 @@ class SceneObject(Model):
 
 
 Look = Literal["softbox", "contrast", "rim", "bright"]
-Shadow = Literal["contact", "soft", "none"]
 
 
 class Lighting(Model):
-    """The complete description of a slide's light (see lighting-and-backgrounds.md)."""
+    """The complete description of a slide's light (see lighting-and-backdrops.md). Shadows are
+    real: the scene renderer casts them from the look's softboxes."""
 
     look: Look = "softbox"
     angle: float = Field(default=35, ge=0, le=360)
     elevation: float = Field(default=30, ge=0, le=80)
-    shadow: Shadow = "contact"
     brightness: float = Field(default=0, ge=-1, le=1)
     tint: str | None = None
 
@@ -273,9 +277,46 @@ class LightingOverride(Model):
     look: Look | None = None
     angle: float | None = Field(default=None, ge=0, le=360)
     elevation: float | None = Field(default=None, ge=0, le=80)
-    shadow: Shadow | None = None
     brightness: float | None = Field(default=None, ge=-1, le=1)
     tint: str | None = None
+
+
+BackdropKind = Literal["solid", "sweep"]
+
+
+class Backdrop(Model):
+    """What the scene stands in front of (lighting-and-backdrops §4). The renderer draws it with
+    the 3D: there is no separate background layer.
+
+    - `solid`: a flat color, exact to the hex, with the products' shadows falling on it
+      (`shadow`, default on);
+    - `sweep`: a seamless studio paper roll (a cyclorama) in `color`, curving up from a floor in
+      `floor` (default: `color`), lit by the slide's light, so it shades and catches real shadows.
+
+    Colors are brand tokens or `#rrggbb`.
+    """
+
+    kind: BackdropKind = "solid"
+    color: str = Field(min_length=1)
+    floor: str | None = Field(default=None, min_length=1)
+    shadow: bool | None = None
+
+
+class BackdropOverride(Model):
+    """`Slide.backdrop`: overrides `project.backdrop` field by field."""
+
+    kind: BackdropKind | None = None
+    color: str | None = Field(default=None, min_length=1)
+    floor: str | None = Field(default=None, min_length=1)
+    shadow: bool | None = None
+
+
+class RenderSettings(Model):
+    """How hard the final scene render works (Cycles): samples per pixel and denoising. Previews
+    while you edit always use the fast engine."""
+
+    samples: int = Field(default=128, ge=1, le=4096)
+    denoise: bool = True
 
 
 class FrameCamera(Model):
@@ -330,12 +371,6 @@ class Exception_(Model):
 
 
 Scalar = Union[bool, int, float, str]
-
-
-class GroundData(Model):
-    design: str = Field(min_length=1)
-    variant: str | None = None
-    values: dict[str, Scalar] | None = None
 
 
 class ImageData(Model):
@@ -515,7 +550,6 @@ class TypeData(Model):
     group: str | None = None
     decorative: bool | None = None
     wrap: Wrap | None = None
-    stack: Stack | None = None   # kept for existing files; new files put it in `layout.stack`
     # A factor of the role's effective size (1 = the role's), used when `size` is absent.
     scale: float | None = Field(default=None, gt=0, le=10)
     # Expressive treatments (design-rules §8). Each is one renderer feature with checkable numbers.
@@ -570,13 +604,6 @@ class _NodeBase(Model):
     variants: dict[Orientation, dict[str, Any]] | None = None
 
 
-class GroundNode(_NodeBase):
-    layer: Literal["ground"]
-    box: Box
-    layout: Layout | None = None
-    data: GroundData
-
-
 class ImageNode(_NodeBase):
     layer: Literal["image"]
     box: Box
@@ -598,7 +625,7 @@ class RenderNode(_NodeBase):
     data: RenderData
 
 
-Node = Annotated[Union[GroundNode, ImageNode, TypeNode, RenderNode], Field(discriminator="layer")]
+Node = Annotated[Union[ImageNode, TypeNode, RenderNode], Field(discriminator="layer")]
 NodeAdapter = TypeAdapter(Node)
 
 
@@ -618,8 +645,8 @@ def apply_variant(node: Any, orientation: Orientation) -> Any:
 class Slide(Model):
     id: Id
     name: str = ""
-    # No page color: the ground layer paints the whole canvas (a `solid` design for a plain color).
     lighting: LightingOverride | None = None
+    backdrop: BackdropOverride | None = None
     camera: Camera | None = None
     nodes: list[Node] = Field(default_factory=list)
     exceptions: list[Exception_] | None = None
@@ -635,11 +662,8 @@ class RuleOverrides(Model):
     off: list[str] = Field(default_factory=list)
 
 
-DEFAULT_LAYER_ORDER: list[Layer] = ["ground", "render", "image", "type"]
-
-
 class Master(Model):
-    """Nodes every slide shows (data-models §2.8): a background, the logo, a footer. They render
+    """Nodes every slide shows (data-models §2.11): the logo, a footer, a frame. They render
     behind the slide's own nodes of the same layer and cannot be edited per slide, only excluded
     (`Slide.master`). Ids must not collide with slide node ids."""
 
@@ -647,7 +671,7 @@ class Master(Model):
 
 
 class Project(Model):
-    schema_version: Literal[3] = SCHEMA_VERSION
+    schema_version: Literal[4] = SCHEMA_VERSION
     id: Annotated[str, Field(min_length=1, pattern=r"^[a-z0-9-]+$")]
     name: str = Field(min_length=1)
     description: str = ""
@@ -660,18 +684,12 @@ class Project(Model):
     screens: list[Screen] = Field(default_factory=list)
     materials: list[Material] = Field(default_factory=list)
     objects: list[SceneObject] = Field(default_factory=list)
-    layer_order: list[Layer] = Field(default_factory=lambda: list(DEFAULT_LAYER_ORDER))
+    backdrop: Backdrop
     lighting: Lighting | None = None
+    render: RenderSettings | None = None
     rules: RuleOverrides | None = None
     master: Master | None = None
     slides: list[Slide] = Field(min_length=1)
-
-    @field_validator("layer_order")
-    @classmethod
-    def _permutation(cls, order: list[Layer]) -> list[Layer]:
-        if sorted(order) != sorted(LAYERS):
-            raise ValueError("layerOrder must list each of ground, render, image, type once")
-        return order
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Project:
@@ -734,36 +752,24 @@ class Project(Model):
             base.update(slide.lighting.model_dump(exclude_none=True))
         return Lighting.model_validate(base)
 
+    def slide_backdrop(self, slide: Slide) -> Backdrop:
+        base = self.backdrop.model_dump()
+        if slide.backdrop:
+            base.update(slide.backdrop.model_dump(exclude_none=True))
+        return Backdrop.model_validate(base)
+
+    def color_hex(self, value: str | None) -> str | None:
+        """A brand token's hex, or a `#rrggbb` value itself; None for anything else."""
+        if value is None:
+            return None
+        if HEX_RE.fullmatch(value):
+            return value.lower()
+        hex_ = self.brand.color(value)
+        return hex_.lower() if hex_ else None
+
     def to_json(self) -> dict[str, Any]:
         """The canonical serialized form: camelCase, declared key order, no nulls."""
         return self.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-
-# ---------------------------------------------------------------------------------------------
-# designs/<id>.svg manifest (the JSON inside <metadata id="xds-design">)
-# ---------------------------------------------------------------------------------------------
-
-
-class DesignParam(Model):
-    name: str = Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    type: Literal["number", "color", "select", "boolean", "text"]
-    label: str | None = None
-    default: Scalar
-    min: float | None = None
-    max: float | None = None
-    step: float | None = None
-    options: list[str] | None = None
-
-
-class DesignVariant(Model):
-    name: str = Field(min_length=1)
-    values: dict[str, Scalar]
-
-
-class DesignManifest(Model):
-    name: str | None = None
-    params: list[DesignParam] = Field(default_factory=list)
-    variants: list[DesignVariant] | None = None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -816,33 +822,43 @@ class MeasuredNode(Model):
     treated: bool | None = None
 
 
-class MeasuredSubject(Model):
-    bounds: Rect
-    coverage: float  # fraction of the canvas covered by the silhouette
-    floor: float | None = None  # screen y of the floor plane under the subject
-
-
-class MeasuredScreen(Model):
-    """A device screen as it appears on the slide (for the SCREEN_* rules)."""
-
-    screen_id: str
-    object_id: str
-    mesh: str
-    rect: Rect  # on-slide bounds of the screen mesh, px
-    displayed_width: float  # px the screen's logical width spans on the slide
-    mesh_aspect: float | None = None  # width / height of the mesh's UV-mapped face
-
-
 class SlideMeasure(Model):
     slide_id: str
     width: int
     height: int
     nodes: list[MeasuredNode]
-    subject: MeasuredSubject | None = None
-    screens: list[MeasuredScreen] = Field(default_factory=list)
-    layers: dict[str, str] = Field(default_factory=dict)  # layer → mask PNG (cache-relative)
+    layers: dict[str, str] = Field(default_factory=dict)  # 2D layer → mask PNG (cache-relative)
     background_only: str | None = None  # composite without the type layer
     slide_png: str | None = None
+
+
+class SceneCamera(Model):
+    """The camera a scene was rendered with, in xds space (Y up): a look-at camera plus the
+    projection shift as a fraction of the view (x right, y down)."""
+
+    position: Vec3
+    target: Vec3
+    fov: float
+    offset: tuple[float, float]
+
+
+class SceneOutline(Model):
+    rect: Rect  # canvas px
+    hull: list[tuple[float, float]]  # convex hull of the projected vertices, canvas px
+
+
+class SceneMeta(Model):
+    """What the scene renderer reports next to the PNG it wrote (`cache/scene/<key>.json`): where
+    each render node landed, so the editor can pick and outline objects without a 3D engine."""
+
+    width: int
+    height: int
+    engine: Literal["eevee", "cycles", "none"]  # none: a flat backdrop, nothing rendered
+    scale: float
+    seconds: float
+    camera: SceneCamera | None = None
+    nodes: dict[str, SceneOutline | None]
+    floor: float | None = None  # canvas y of the floor line under the subject
 
 
 Severity = Literal["error", "warn", "info"]
@@ -912,7 +928,7 @@ class ExportRecord(Model):
 # The models whose JSON Schema becomes packages/protocol/src/generated/project.ts.
 EXPORTED_TYPES: list[type[BaseModel]] = [
     Project,
-    DesignManifest,
+    SceneMeta,
     SlideMeasure,
     AuditReport,
     ExportRecord,

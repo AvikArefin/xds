@@ -1,4 +1,4 @@
-"""One end-to-end run through the real browser: render, audit and export the example project."""
+"""One end-to-end run through Blender and the real browser: render, audit and export the example."""
 
 import json
 import shutil
@@ -11,10 +11,12 @@ from xds import project as proj
 from xds.api import STUDIO_DIST
 from xds.models import SlideMeasure
 
+from .conftest import edit, has_blender
+
 EXAMPLE = Path(__file__).parent / "fixtures" / "example"
 
-pytestmark = pytest.mark.skipif(not (STUDIO_DIST / "index.html").exists(),
-                                reason="needs a built studio (npm run build)")
+pytestmark = [pytest.mark.skipif(not (STUDIO_DIST / "index.html").exists(), reason="needs a built studio (npm run build)"),
+              pytest.mark.skipif(not has_blender(), reason="needs Blender (the scene renderer)")]
 
 
 @pytest.fixture(scope="module")
@@ -29,6 +31,7 @@ def example(tmp_path_factory):
                 fonts.fetch(root, family)
         except Exception as e:  # offline
             pytest.skip(f"the example's fonts could not be downloaded: {e}")
+    edit(root, lambda d: d.update(render={"samples": 8}))   # a quick final render
     return root
 
 
@@ -38,7 +41,8 @@ def test_render_audit_export(example):
     for s in result.slides:
         assert s.png.exists()
         m = SlideMeasure.model_validate_json(s.measure.read_text())
-        assert m.width > 0 and set(m.layers) == {"ground", "render", "image", "type"}
+        assert m.width > 0 and set(m.layers) == {"image", "type"}
+        assert any(n.layer == "render" for n in m.nodes)   # where Blender put the products
         assert all((result.cache_dir / p).exists() for p in m.layers.values())
 
     report = export.audit(example)

@@ -1,12 +1,15 @@
-"""Render slides in headless Chromium: the one rasterizer (architecture §4).
+"""Render slides: Blender draws each slide's scene, headless Chromium draws the rest over it
+(architecture §4).
 
-For each slide this opens `/render?slide=<id>` at exactly the format size, waits for
-`window.xds.ready`, and writes into `cache/<hash>/`:
+For each slide this first has the scene renderer (render3d.py) make the slide's final scene
+(`cache/scene/<key>.png`, reused whenever the scene didn't change), then opens
+`/render?slide=<id>` at exactly the format size, waits for `window.xds.ready`, and writes into
+`cache/<hash>/`:
 
     slides/<n>-<id>.png        the final composite (a page screenshot)
     measure/<id>.json          SlideMeasure from window.xds.measure()
-    masks/<id>-<layer>.png     each layer's alpha, drawn alone without shadows
-    background/<id>.png        every layer except type, for contrast sampling
+    masks/<id>-<layer>.png     the image and type layers' alpha, each drawn alone
+    background/<id>.png        the scene and the images without the type, for contrast sampling
 
 A slide is also reused across source hashes: `cache/slide-keys/<key>.json` points at the
 cache dir that last rendered a slide with the same key (`slide_key`), and its files are linked
@@ -26,7 +29,6 @@ import io
 import json
 import os
 import shutil
-import sys
 import socket
 import threading
 import time
@@ -43,12 +45,8 @@ from .models import Project, SlideMeasure
 from .project import XdsError
 
 Progress = Callable[[str], None]
-# WebGL on the GPU (Metal on macOS): ~10x faster than software. XDS_SOFTWARE_GL=1 switches to
-# SwiftShader, for machines without a GPU (CI); pixels then differ slightly at anti-aliased edges.
-SOFTWARE_GL = os.environ.get("XDS_SOFTWARE_GL") == "1"
-GL_ARGS = (["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] if SOFTWARE_GL
-           else ["--use-angle=metal" if sys.platform == "darwin" else "--use-angle=default", "--enable-gpu"])
-CHROMIUM_ARGS = [*GL_ARGS, "--ignore-gpu-blocklist", "--font-render-hinting=none", "--hide-scrollbars"]
+# The page draws no 3D (Blender renders the scene), so Chromium needs no GPU.
+CHROMIUM_ARGS = ["--font-render-hinting=none", "--hide-scrollbars"]
 READY_TIMEOUT_MS = 90_000
 
 
@@ -96,19 +94,24 @@ def slide_key(loaded: proj.Loaded, slide_id: str, index: int) -> str:
     slides = raw.get("slides", [])
     others = [f"{p.relative_to(root).as_posix()}:{proj.file_hash(p)}"
               for p in proj.source_files(root) if p.name != proj.PROJECT_FILE or p.parent != root]
+    from .scene import renderer_version
+
     studio = STUDIO_DIST / "index.html"
     doc = {
         "project": {k: v for k, v in raw.items() if k not in UNVERSIONED_KEYS},
         "slide": next((s for s in slides if s.get("id") == slide_id), None),
         "index": index, "count": len(slides), "files": others, "library": proj.library_refs(raw),
-        "studio": proj.file_hash(studio) if studio.exists() else "", "gl": GL_ARGS,
+        "studio": proj.file_hash(studio) if studio.exists() else "", "renderer": renderer_version(),
     }
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:24]
 
 
+MASKED_LAYERS = ("image", "type")
+
+
 def _slide_files(project: Project, slide_id: str, index: int) -> list[str]:
     return [f"slides/{slide_png_name(index, slide_id)}", f"measure/{slide_id}.json",
-            f"background/{slide_id}.png"] + [f"masks/{slide_id}-{l}.png" for l in project.layer_order]
+            f"background/{slide_id}.png"] + [f"masks/{slide_id}-{l}.png" for l in MASKED_LAYERS]
 
 
 def _link(src: Path, dst: Path) -> None:
@@ -268,13 +271,12 @@ def _render_slide(browser: Any, url: str, project: Project, slide_id: str, index
 
         measure = page.evaluate("() => window.xds.measure()")
         layers: dict[str, str] = {}
-        for layer in project.layer_order:
-            page.evaluate("(l) => window.xds.showLayers([l], { background: false, shadows: false })", layer)
+        for layer in MASKED_LAYERS:
+            page.evaluate("(l) => window.xds.showLayers([l])", layer)
             rel = f"masks/{slide_id}-{layer}.png"
             _alpha_png(page.screenshot(clip=clip, omit_background=True), cache / rel)
             layers[layer] = rel
-        behind_type = [layer for layer in project.layer_order if layer != "type"]
-        page.evaluate("(ls) => window.xds.showLayers(ls, { background: true, shadows: true })", behind_type)
+        page.evaluate("() => window.xds.showLayers(['render', 'image'])")
         background = f"background/{slide_id}.png"
         page.screenshot(path=str(cache / background), clip=clip)
 
@@ -289,8 +291,8 @@ def _render_slide(browser: Any, url: str, project: Project, slide_id: str, index
 
 def measure_text(root: Path, project: Project, slide_ids: list[str], *,
                  progress: Progress = lambda s: None) -> dict[str, SlideMeasure]:
-    """Lay out only the type layer of each slide (`/render?slide=<id>&layers=type`: no 3D, no
-    backgrounds, no images) and measure it. Text geometry is the same as in a full render;
+    """Lay out only the type layer of each slide (`/render?slide=<id>&layers=type`: no scene, no
+    images) and measure it. Text geometry is the same as in a full render;
     stacked blocks are placed against image boxes, which come from project.json."""
     out: dict[str, SlideMeasure] = {}
     w, h = project.format.width, project.format.height
@@ -332,13 +334,13 @@ def contact_sheet(pngs: list[Path], out: Path, *, columns: int = 4, thumb_width:
 def render(path: str | Path, *, slide_ids: list[str] | None = None, progress: Progress = lambda s: None,
            sheet: bool = True) -> RenderResult:
     """Render slides into cache/<hash>/, reusing any slide already rendered for this hash."""
-    from . import screens
+    from . import render3d
 
     loaded = proj.load(path)
     project = loaded.require()
     root = loaded.root
     cache = root / "cache" / loaded.hash
-    for d in ("slides", "measure", "masks", "background", "screens"):
+    for d in ("slides", "measure", "masks", "background"):
         (cache / d).mkdir(parents=True, exist_ok=True)
     os.utime(cache)  # mark as recently used, for prune_cache
 
@@ -363,12 +365,9 @@ def render(path: str | Path, *, slide_ids: list[str] | None = None, progress: Pr
             todo.append(sid)
 
     if todo:
-        used_screens = sorted({sid for s in project.slides if s.id in todo for n in s.nodes
-                               if n.layer == "render" for sid in (n.data.screens or {}).values()})
+        # the scenes first: the render page then finds each one in cache/scene/
+        render3d.render_slides(root, project, todo, progress=progress)
         with chromium() as browser, serve(root) as url:
-            if used_screens:
-                progress(f"screens: {', '.join(used_screens)}")
-                screens.ensure_rendered(root, project, cache, used_screens, browser=browser)
             for sid in todo:
                 progress(f"render {positions[sid]}/{len(project.slides)}: {sid}")
                 _render_slide(browser, url, project, sid, positions[sid], cache)

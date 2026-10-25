@@ -12,6 +12,17 @@ def blank(tmp_path: Path) -> Path:
     return proj.init(tmp_path / "p", name="Test")
 
 
+def has_blender() -> bool:
+    from xds import render3d
+    from xds.project import XdsError
+
+    try:
+        render3d.find_blender()
+        return True
+    except XdsError:
+        return False
+
+
 def edit(root: Path, fn) -> dict:
     """Apply `fn` to the raw project.json and write it back (like an agent editing the file)."""
     path = root / "project.json"

@@ -42,18 +42,21 @@ def test_big_change_reasons():
 
 def test_take_list_restore_delete(blank):
     doc = with_nodes(blank, 4)
+    screen = blank / "screens" / "home" / "index.html"
+    screen.parent.mkdir(parents=True)
+    screen.write_text("<html>one</html>")
     rec = snapshots.take(blank, label="First cut")
     assert rec["id"].endswith("-first-cut") and rec["label"] == "First cut" and rec["reason"] == "manual"
-    assert rec["summary"] == {"name": "Test", "schemaVersion": 3, "format": doc["format"], "slides": 1, "nodes": 5}
+    assert rec["summary"] == {"name": "Test", "schemaVersion": 4, "format": doc["format"], "slides": 1, "nodes": 4}
     assert (blank / ".snapshots" / rec["id"] / "project.json").is_file()
-    assert (blank / ".snapshots" / rec["id"] / "designs" / "solid.svg").is_file()
+    assert (blank / ".snapshots" / rec["id"] / "screens" / "home" / "index.html").is_file()
     assert proj.source_hash(blank) == proj.source_hash(blank)   # .snapshots is not a source dir
 
     edit(blank, lambda d: d.update(name="Renamed"))
-    (blank / "designs" / "solid.svg").write_text((blank / "designs" / "solid.svg").read_text() + "\n<!-- x -->")
+    screen.write_text("<html>two</html>")
     r = snapshots.restore(blank, rec["id"])
     assert json.loads((blank / "project.json").read_text())["name"] == "Test"
-    assert "<!-- x -->" not in (blank / "designs" / "solid.svg").read_text()
+    assert screen.read_text() == "<html>one</html>"
     assert r["safety"]["reason"] == f"before restore of {rec['id']}" and r["files"] >= 2
     listed = snapshots.list_snapshots(blank)
     assert [x["id"] for x in listed] == [r["safety"]["id"], rec["id"]]   # newest first

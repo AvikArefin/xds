@@ -1,8 +1,9 @@
 # Working in this XDS project
 
-This folder is an XDS project: social-media slides made of four layers (a 2D background, a 3D
-product scene, 2D images and drawn ornaments, and text), rendered to PNG. You edit the files; the
-`xds` command renders, checks, audits and exports them. A layout is said with **relations** (a
+This folder is an XDS project: social-media slides made of three layers, back to front: the
+**scene** (the products in 3D and the backdrop they stand in front of, rendered by Blender), 2D
+images and drawn ornaments, and text (drawn by the browser), exported as PNG. You edit the files;
+the `xds` command renders, checks, audits and exports them. A layout is said with **relations** (a
 block pinned to the margin, stacked a gap under another, a column that flows), not coordinates,
 so the same slide is right in every format (§4.4).
 
@@ -37,7 +38,6 @@ answer so a quick "yes" is enough:
 | Path | What it is |
 | --- | --- |
 | `project.json` | the whole design: format, brand, 3D objects, slides and their nodes |
-| `designs/<id>.svg` | background designs (artwork plus their knobs), see §7 |
 | `screens/<id>/index.html` | UI pages shown on device screens, see §6 |
 | `assets/` | images, and 3D models you brought in yourself |
 | `sources/` | yours: `.blend` files, scripts, originals. XDS ignores it |
@@ -49,9 +49,9 @@ answer so a quick "yes" is enough:
 xds guide . --json      # the numbers for this format: margin, spacing unit, type sizes. Read first.
 xds layout list --json  # slide layouts written in relations (no coordinates); `xds layout show ID` for one
 xds layout apply . ID --mode new --json   # a slide after the first from it (fill: re-place your text by level)
-# edit project.json / designs / screens
-xds check . --json      # fast: schema, references, designs, model parts (no browser)
-xds measure . --json    # seconds, no 3D: where each text block lands (lines, heights, stacks) + text checks
+# edit project.json / screens
+xds check . --json      # fast: schema, references, model parts (no browser, no Blender)
+xds measure . --json    # seconds, no scene: where each text block lands (lines, heights, stacks) + text checks
 xds render . --json     # slide PNGs + cache/<hash>/contact-sheet.png. Look at them.
 xds audit . --json      # render + measure + design rules → findings, each with a `fix`
 #   look at cache/<hash>/annotated/*.png
@@ -65,13 +65,16 @@ xds restore . ID --json     # put one back; the state before is snapshotted firs
 ```
 
 - Fix every audit **error**, then review the **warnings**. Ignore `info` until the slide is done.
-- A clean audit is not a realistic product. Its product checks only catch clipped highlights,
-  crushed shadows and a silhouette lost in the background; a flat, washed-out or plastic-looking
-  product passes. Judge the 3D by eye: crop the product and compare it with a photo of the real one.
-- When tuning a product's look, render one slide at a time (`xds render . --slide s2 --json`) and
-  change one knob per render, so you can see what each change does.
+- **The audit doesn't judge the product.** Its rules are about text, images, spacing and
+  composition; how the product looks (its light, its materials, how it stands out from the
+  backdrop) is yours to judge by eye: crop the product and compare it with a photo of the real one.
+- **The scene renders in Blender** (Cycles, about 10 s per slide with a product; a flat backdrop
+  with nothing on it needs no render). Each render is cached by what the scene depends on, so
+  editing text, images or relations re-renders nothing, and only a slide whose camera, light,
+  backdrop or products changed renders again. When tuning a product's look, render one slide at a
+  time (`xds render . --slide s2 --json`) and change one knob per render.
 - **Don't guess where text wraps.** Fonts differ in width (a wide display face wraps much earlier
-  than you'd think). `xds measure` lays out the text alone, without the 3D or backgrounds, and
+  than you'd think). `xds measure` lays out the text alone, without the scene, and
   reports each block's real lines, its ink top and bottom, the `box.h` it needs (`fitH`), widows,
   and the text-only audit findings. Get the text right with it, then render. Pin, stack and
   align blocks (§4.4) instead of computing positions.
@@ -118,8 +121,8 @@ A finding looks like this. Apply its `fix` and audit again:
   (APCA Lc) depends on the text's **size**, not its role: `xds guide` prints the size cutoffs in
   this format's px (on a 1440 × 1080 custom size: above 24 px Lc 45, 16–24 px Lc 60, below 16 px
   Lc 75). Exactly 24 px is still in the 16–24 band. `xds measure` shows each block's minimum.
-- **Keep the background quiet** behind the text and the product. The product, not the
-  background, should be the most eye-catching thing.
+- **Keep the backdrop simple** and put text where it is calm: the audit measures the contrast of
+  each line against the real pixels behind it (the scene and the images), at its weakest point.
 - **Ask what the product is made of** before you set its materials: which parts are metal,
   plastic, 3D-printed, rubber, glass, and their colors. Better, ask for a photo of the real thing.
   Don't infer materials from a marketing render, which may show a similar product, not this one.
@@ -133,7 +136,7 @@ mistake with its JSON path.
 
 ```jsonc
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "id": "launch",                    // [a-z0-9-]+
   "name": "Launch", "description": "",
   "format": { "preset": "instagram-portrait", "width": 1080, "height": 1350 },  // `xds formats`;
@@ -147,14 +150,16 @@ mistake with its JSON path.
   "screens": [ … ],                  // written by `xds screen add` (§6)
   "materials": [ { "id": "stone", "name": "Stone", "color": "#d8d4cc", "metalness": 0, "roughness": 0.9 } ],
   "objects": [ … ],                  // the 3D catalog (§5)
-  "layerOrder": ["ground", "render", "image", "type"],   // back → front
+  "backdrop": { "kind": "solid", "color": "paper" },   // what the scene stands in front of (§7)
   "lighting": { "look": "softbox" }, // project default; slides override fields (§5.5)
+  "render": { "samples": 128 },      // optional: the final render's quality (Cycles samples)
   "rules": { "set": { "wordsPerSlide": 50 }, "off": ["RULE_ID"] },   // audit tuning; rarely needed
   "slides": [ … ]                    // array order is slide order
 }
 ```
 
-Colors are referenced everywhere by token **name** (`"ink"`), never by hex.
+Colors are referenced by token **name** (`"ink"`). Only a backdrop color may also be a
+`#rrggbb`.
 
 ### 4.2 Type roles (`brand.typography`)
 
@@ -180,6 +185,7 @@ without hand-placed `\n`.
 ```jsonc
 { "id": "s1", "name": "Hero",
   "lighting": { "angle": 210 },   // optional, overrides project.lighting field by field
+  "backdrop": { "kind": "sweep" }, // optional, overrides project.backdrop field by field (§7)
   "camera": { "mode": "frame", "x": 50, "y": 58, "height": 50 },   // optional (§5.4)
   "groups": { "intro": { "direction": "column", "gap": 3 } },      // optional flow groups (§4.4)
   "master": false,                 // optional: leave the project's master nodes off this slide (§4.4)
@@ -187,15 +193,14 @@ without hand-placed `\n`.
   "exceptions": [] }
 ```
 
-There is **no page color**. Every slide's first ground node is a full-canvas background
-(`box` 0/0/100/100, unrotated, opaque) that paints every pixel; for a plain color that's the
-`solid` design: `"data": { "design": "solid", "values": { "color": "paper" } }`. The audit reports
-`UNCOVERED_CANVAS` for a slide without one.
+The **backdrop** paints every pixel behind the 3D, so there is no background node and no page
+color: a slide without products is simply its backdrop.
 
 ### 4.4 Nodes
 
-Every node has `id` (unique in the project), `name`, `layer`, and optionally `hidden: true` and
-`exceptions`. Within one layer, later nodes are in front. Layers stack by `layerOrder`.
+Every node has `id` (unique in the project), `name`, `layer` (`type`, `image` or `render`), and
+optionally `hidden: true` and `exceptions`. Within one layer, later nodes are in front. The layers
+always stack the same way: the scene at the back, then images, then text.
 
 The 2D layers have a **box**, in **percent of the format**, origin top-left, y down:
 `{ "x": 5.93, "y": 4.74, "w": 60, "h": 18, "rotation": 0, "opacity": 1 }`. `xds guide --json`
@@ -236,12 +241,7 @@ gives the margin and unit as percentages too, so you don't need to convert.
   "box": { "x": 70, "y": 10, "w": 5.93, "h": 4.74 },
   "data": { "shape": "star-8", "stroke": { "width": 0.5 } } }
 
-// background (§7)
-{ "id": "bg", "name": "Background", "layer": "ground",
-  "box": { "x": 0, "y": 0, "w": 100, "h": 100 },
-  "data": { "design": "sweep", "variant": "warm", "values": { "wall": "paper" } } }
-
-// 3D: no box; the 3D layer covers the whole slide (§5)
+// 3D: no box; the scene covers the whole slide (§5)
 { "id": "laptop-s1", "name": "Laptop", "layer": "render",
   "data": { "object": "macbook-pro-14",
             "pose": { "position": [0, 0, 0], "rotation": [0, -20, 0], "scale": [1, 1, 1] },
@@ -269,8 +269,9 @@ step); the others still apply.
 
 An anchor must be a 2D node on the same slide (`xds check`: `STACK_ANCHOR`, `ALIGN_TARGET`), no
 loops (`STACK_CYCLE`), and not both a stack and an align on one axis (`LAYOUT_CONFLICT`). A stack
-wins over an align on its axis, both over a pin. Keep related blocks unrotated. Older files write
-a stack as `data.stack`; it still works, but new ones go in `layout`.
+wins over an align on its axis, both over a pin. Keep related blocks unrotated. (A person in the
+editor attaches blocks by dragging a knob on a block's edge onto another block or a line; the
+result is these same fields.)
 
 **Groups.** `"groups": { "intro": { "direction": "column", "gap": 3, "align": "start",
 "padding": 0, "pin": { "left": { "to": "margin" }, "top": { "to": "margin" } } } }` on the slide
@@ -279,7 +280,7 @@ direction with `gap` units between their ink, cross-aligned by `align`, inside a
 place (`padding` insets it); unpinned, the group packs where its members are. A member's own
 stack or align is overridden; its `fit` still applies; nothing stretches.
 
-**Masters.** Nodes every slide shows (the logo, a footer, a background) go once into
+**Masters.** Nodes every slide shows (the logo, a footer, a frame) go once into
 `"master": { "nodes": [ … ] }` at the top level, with project-unique ids; they draw behind each
 slide's own nodes of their layer. A slide leaves them off with `"master": false`, or lists the ids
 to leave off. Master nodes relate only to master nodes. 3D nodes stay per slide.
@@ -393,12 +394,12 @@ project has to be sent somewhere without xds, `xds model vendor . <asset-id>` co
 
 ```bash
 xds model inspect path/to/thing.glb --json   # parts, clips, screen meshes, convention warnings
-xds model add . path/to/thing.glb --id bottle --name "Bottle" --slide s1   # also .gltf and .dae
+xds model add . path/to/thing.glb --id bottle --name "Bottle" --slide s1   # also .gltf
 ```
 
-`add` converts `.gltf`/`.dae` to `.glb`, checks it, copies it to `assets/models/<id>.glb`, adds
-the object, and with `--slide` a render node. Re-run it with `--replace` to swap the file and
-keep the poses.
+`add` converts `.gltf` to `.glb` (Collada `.dae` isn't accepted: export glTF), checks it,
+copies it to `assets/models/<id>.glb`, adds the object, and with `--slide` a render node. Re-run
+it with `--replace` to swap the file and keep the poses.
 
 **Check the size it prints against the real product.** A model exported in the wrong units (a
 6.6 m doorbell), with its origin in the middle, or facing backwards makes every pose and framing
@@ -423,8 +424,8 @@ name any break):
   `xds.limits = {"rotateX": [-110, 0]}`;
 - a **device screen** is its own mesh named `Screen`, with UVs filling 0–1 the right way up.
 
-**Materials render exactly as exported.** xds only strips lights and cameras from the GLB, so all
-the realism has to be in the file:
+**Materials render exactly as exported.** The scene renderer imports the GLB into Blender as it is
+(only its lights and cameras are dropped), so all the realism has to be in the file:
 
 - `metallic` is **1 for metal, 0 for everything else** (plastic, 3D prints, rubber, silicone).
   In-between values look like neither.
@@ -518,25 +519,20 @@ Lighting is automatic, studio-style, and works at any model size. You only choos
 | `look` | `softbox` (anything) · `contrast` (premium, glass, metal) · `rim` (dark product on a dark background) · `bright` (white products, high-key) | `softbox` |
 | `angle` | 0–360°, swings the key light around the product | 35 |
 | `elevation` | 0–80° | 30 |
-| `shadow` | `contact` · `soft` · `none` | `contact` |
 | `brightness` | −1…+1 stops | 0 |
-| `tint` | brand color token, tints the reflections | none |
-
-The audit checks the lit product (clipped highlights, crushed shadows, separation from the
-background), and its fixes name the knob to change.
+| `tint` | brand color token, tints the fill light and the reflections | none |
 
 **How the light works**, so you can predict a change instead of guessing:
 
-- **The product is lit only by a studio environment**: the look's softboxes around a gray sphere.
-  There is no direct light, so **the product never shadows itself**. Parts don't cast shadows on
-  each other and recesses don't get darker. `shadow` only draws on the floor. Detailed
-  assemblies look flatter than in a photo; choose a look and angle that light the faces
-  differently, and keep any shading the model can carry (§5.2).
-- **Reflections show that studio, not your slide.** The background design is never reflected.
-  Each look's environment is a fixed gray: `rim` 0.24, `contrast` 0.30, `softbox` 0.42,
-  `bright` 0.62. On a dark set, metal under `bright` reflects a light-gray room, so it looks
-  washed out and pasted in. Prefer `contrast` (its two vertical strip lights draw crisp edge
-  highlights) or `rim`.
+- **It is a real studio, path-traced.** Each look is a set of softboxes (area lights) around the
+  product, placed and sized in proportion to it, so a ring and a chair get the same light. Shadows
+  are real: parts shadow each other, recesses darken, and the product casts its shadow on the
+  backdrop. There is no shadow setting; a flat backdrop can leave it off (§7).
+- **Reflections show the studio**: the softboxes and a gray room around them (`rim` 0.24,
+  `contrast` 0.30, `softbox` 0.42, `bright` 0.62). A sweep backdrop is real geometry, so the
+  product reflects it too. On a dark set, metal under `bright` reflects a light-gray room and
+  looks washed out; prefer `contrast` (two vertical strip lights draw crisp edge highlights) or
+  `rim`.
 - **`angle` is in world space, with the same convention as the camera's `yaw`.** `angle` equal to
   the camera's `yaw` puts the key at the camera. It does not follow the camera: with `yaw: -55`,
   the default `angle: 35` lights the product from 90° to the side. Work out the key relative to
@@ -614,58 +610,37 @@ The page gets the CSS variables `--safe-top/right/bottom/left` and `data-device`
   for accents only.
 - **Large and simple**: the screen is small on the slide, so pick a screen whose own content is
   big (a number the app really leads with, a title, few rows) rather than shrinking a dense one.
-  Big type is not a license for statement cards. The audit warns `SCREEN_DETAIL_TOO_SMALL`.
+  Big type is not a license for statement cards. Check the rendered slide: if you can't read it
+  there, neither can the viewer.
+- **Colors come out as designed**: the screen is drawn as light, not lit, and corrected for the
+  renderer's tone curve, so the page's own colors show (the brightest, most saturated reds and
+  blues come out a little darker, never paler).
 
-## 7. Backgrounds (ground designs)
+## 7. The backdrop
 
-The back ground node paints the whole canvas (§4.3). To change a slide's background, change that
-node's `design` and `values` rather than adding a second full-canvas node on top. Start from a
-starter and set its knobs on the ground node:
+What the products stand in front of. It is part of the scene, rendered with it, so it shares its
+light and catches the products' shadows. Set it once for the project and override fields per
+slide:
 
-```bash
-xds design add . sweep      # also: solid, spotlight, aurora, grain-solid, split-tone, vignette-dark
+```jsonc
+"backdrop": { "kind": "solid", "color": "paper" }              // a flat color, exact to the hex
+"backdrop": { "kind": "solid", "color": "night", "shadow": false }   // …without the products' shadows
+"backdrop": { "kind": "sweep", "color": "stone", "floor": "moss" }   // a studio paper roll
 ```
 
-A design is one SVG file. Its knobs are JSON in `<metadata id="xds-design">`, and the artwork
-uses `{{ … }}` placeholders:
+| Field | Meaning |
+| --- | --- |
+| `kind` | `solid`: the color, flat and exact, with the products' shadows falling on it. `sweep`: a seamless studio cyclorama behind the products (a floor curving up into a wall, opposite the camera), lit by its own background and floor lights, so the wall reads about its color behind the product and falls off towards the edges |
+| `color` | a brand token or `#rrggbb`: the flat color, or the sweep's wall |
+| `floor` | `sweep` only: the floor's color (default: the wall's) |
+| `shadow` | `solid` only: `false` leaves the products' shadows off |
 
-```xml
-<svg xmlns="http://www.w3.org/2000/svg" width="{{width}}" height="{{height}}" viewBox="0 0 {{width}} {{height}}">
-  <metadata id="xds-design">{
-    "name": "Glow",
-    "params": [
-      { "name": "wall", "type": "color", "label": "Wall", "default": "paper" },
-      { "name": "glow", "type": "number", "default": 0.2, "min": 0, "max": 0.5, "step": 0.01 }
-    ],
-    "variants": [ { "name": "dark", "values": { "wall": "ink" } } ]
-  }</metadata>
-  <rect width="{{width}}" height="{{height}}" fill="{{wall}}"/>
-  <ellipse cx="{{subject.cx}}" cy="{{subject.cy}}" rx="{{width * 0.4}}" ry="{{height * 0.3}}"
-           fill="{{alpha(tone(wall, 0.98), glow)}}"/>
-</svg>
-```
-
-- **Param types**: `number` (min/max/step), `color` (a hex or a brand token), `select`
-  (`options`), `boolean`, `text`. Param names must not be a variable
-  (`width`, `height`, `subject`, `brand`, `n`) or a function name below.
-- **Variables**: `width`, `height` (canvas px); `subject.x/y/w/h/cx/cy` (the product's on-screen
-  bounds) and `subject.floor` (the y of the floor under it), so the set follows the product;
-  `brand.<token>`.
-- **Expressions**: numbers, names, `+ - * / %`, parentheses, one comparison, and functions. Math:
-  `min max clamp round floor ceil abs sin cos sqrt pow lerp cond(test, a, b)` (no `?:`, no `^`).
-  Color, in OKLCH: `tone(color, lightness, chroma?)`, `shade(color, deltaL)`, `mix(a, b, t)`,
-  `alpha(color, a)`, `hue(color, degrees)`.
-- **Loops**: `data-xds-repeat="i" data-xds-count="{{expr}}"` repeats an element (i = 0…n−1).
-- Techniques that work:
-  - a vertical gradient **sweep** with its horizon at `subject.floor`;
-  - a soft **spotlight** centered on `subject.cx/cy`;
-  - a light **vignette**;
-  - **tonal** walls (`tone(accent, 0.94, 0.03)`);
-  - `feTurbulence` **grain** at 3–6 % to stop banding.
-
-  The product's shadow falls onto the background.
-
-`xds check` reports bad manifests, unknown names and wrong values.
+A **solid** backdrop suits graphic slides, flat brand colors and slides without products (they
+need no render at all). A **sweep** gives a photographic studio look: the product sits on a real
+floor with a real shadow, and the wall shades with the light. Pick colors with contrast against
+the product (a dark product on a light sweep, or a `rim` look on a dark one). Patterns,
+gradients and glows are not backdrops; put an image node on top only if the slide really needs
+one.
 
 ## 8. Fonts
 
@@ -684,6 +659,6 @@ yourself. `xds fonts library` lists the families already available offline.
 - Don't move a related block by its box: change its gap, offset or pin, or remove the relation.
   Don't compute coordinates a relation or a layout can say.
 - Don't copy device models, logos or fonts into the project, and don't leave this folder.
-- Don't move the product by editing the background, or the other way round: designs follow
-  `subject.*`.
+- Don't fake a backdrop with a full-canvas image node: set `backdrop`, which the product stands
+  in and shadows.
 - Don't use lorem ipsum, and don't add exceptions just to pass the audit.

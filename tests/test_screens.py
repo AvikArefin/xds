@@ -54,18 +54,21 @@ def test_font_faces(blank):
     assert 'font-family:"X"' in css and 'url("/fonts/X/X-Bold.woff2")' in css and "font-weight:700" in css
 
 
-def test_render_and_ensure_rendered(blank, tmp_path):
+def test_render_and_ensure(blank, tmp_path):
     screens.add(blank, "app-home", device="iphone")
     out = screens.render(blank, "app-home", tmp_path / "a.png")
     img = Image.open(out)
     assert img.size == (393 * 3, 852 * 3)
     project = proj.load(blank).project
-    cache = tmp_path / "cache"
-    got = screens.ensure_rendered(blank, project, cache, ["app-home", "app-home", "missing"])
+    got = screens.ensure(blank, project, ["app-home", "app-home", "missing"])
     assert list(got) == ["app-home"] and got["app-home"].exists()
+    assert got["app-home"].parent == blank / "cache" / "screens"
     stamp = got["app-home"].stat().st_mtime_ns
-    screens.ensure_rendered(blank, project, cache, ["app-home"])
+    assert screens.ensure(blank, project, ["app-home"]) == got   # cached by the screen's own sources
     assert got["app-home"].stat().st_mtime_ns == stamp
+    # editing project.json elsewhere doesn't touch the texture; editing the page does
+    (blank / "screens" / "app-home" / "index.html").write_text("<html><body>changed</body></html>")
+    assert screens.ensure(blank, proj.load(blank).project, ["app-home"])["app-home"] != got["app-home"]
 
 
 def test_landscape_screen(blank):

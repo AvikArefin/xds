@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "id": "untitled",
   "name": "Untitled",
   "description": "",
@@ -13,18 +13,8 @@
   "screens": [],
   "materials": [],
   "objects": [],
-  "layerOrder": ["ground", "render", "image", "type"],
+  "backdrop": { "kind": "solid", "color": "paper" },
   "slides": [
-    {
-      "id": "s1",
-      "name": "Slide 1",
-      "nodes": [
-        {
-          "id": "s1-background", "name": "Background", "layer": "ground",
-          "box": { "x": 0, "y": 0, "w": 100, "h": 100 },
-          "data": { "design": "solid", "values": { "color": "paper" } }
-        }
-      ]
-    }
+    { "id": "s1", "name": "Slide 1", "nodes": [] }
   ]
 }

@@ -49,33 +49,33 @@ def test_effective_nodes_apply_the_format_variant(blank):
     assert loaded.ok, loaded.findings
     p = loaded.project
     assert p.orientation == "portrait"
-    t = p.slides[0].nodes[1]
-    assert p.effective_nodes(p.slides[0])[1] is t          # no portrait variant: the base itself
+    t = p.slides[0].nodes[0]
+    assert p.effective_nodes(p.slides[0])[0] is t          # no portrait variant: the base itself
     sq = apply_variant(t, "square")
     assert sq.hidden is True and sq.box.w == 50 and sq.layout is not None
     ls = apply_variant(t, "landscape")
     assert ls.box.w == 30 and ls.layout is None and ls.data.size == 40 and ls.variants == t.variants
     # retarget the project: the landscape variant applies
     p.format = Format(preset="linkedin-landscape", width=1200, height=627)
-    assert p.effective_nodes(p.slides[0])[1].box.w == 30
+    assert p.effective_nodes(p.slides[0])[0].box.w == 30
 
 
 def test_variant_gate(blank):
     with_variants(blank)
 
     def bad(d):
-        d["slides"][0]["nodes"][1]["variants"]["story"] = {"id": "other"}
-        d["slides"][0]["nodes"][1]["variants"]["landscape"]["data"]["size"] = "big"
+        d["slides"][0]["nodes"][0]["variants"]["story"] = {"id": "other"}
+        d["slides"][0]["nodes"][0]["variants"]["landscape"]["data"]["size"] = "big"
     edit(blank, bad)
     loaded = proj.load(blank)
     found = {(f.rule, f.path) for f in loaded.findings}
-    assert ("VARIANT_INVALID", "slides[0].nodes[1].variants.story.id") in found
-    assert ("VARIANT_INVALID", "slides[0].nodes[1].variants.landscape.data.size") in found
+    assert ("VARIANT_INVALID", "slides[0].nodes[0].variants.story.id") in found
+    assert ("VARIANT_INVALID", "slides[0].nodes[0].variants.landscape.data.size") in found
     assert not loaded.ok
     # an invalid variant never breaks the base: effective nodes fall back to it
     p = Project.model_validate(loaded.raw)
     p.format = Format(preset="linkedin-landscape", width=1200, height=627)
-    assert p.effective_nodes(p.slides[0])[1].box.w == 50
+    assert p.effective_nodes(p.slides[0])[0].box.w == 50
 
 
 def test_reflow_keeps_variants(blank):
@@ -83,4 +83,4 @@ def test_reflow_keeps_variants(blank):
     with_variants(blank)
     doc = json.loads((blank / "project.json").read_text())
     new, _ = reflow.reflow(doc, Format(preset="linkedin-landscape", width=1200, height=627))
-    assert new["slides"][0]["nodes"][1]["variants"] == doc["slides"][0]["nodes"][1]["variants"]
+    assert new["slides"][0]["nodes"][0]["variants"] == doc["slides"][0]["nodes"][0]["variants"]

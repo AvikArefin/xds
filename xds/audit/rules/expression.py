@@ -94,7 +94,7 @@ def angle_off_system(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     Checked against `brand.expression.angles`; without them, a slide may use two families.
     """
     tol = t["expression.angleTolerance"]
-    rotated = [(n, n.box.rotation % 360) for n in _visible(s) if n.layer != "ground" and n.box.rotation % 360]
+    rotated = [(n, n.box.rotation % 360) for n in _visible(s) if n.box.rotation % 360]
     if not rotated:
         return
     sysm = _system(s)
@@ -438,7 +438,7 @@ def treatments(s: MeasuredSlide) -> dict[str, list[str]]:
         kinds.setdefault(kind, []).append(node_id)
 
     for n in _visible(s):
-        if n.layer != "ground" and n.box.rotation % 360:
+        if n.box.rotation % 360:
             add("rotation", n.id)
     for n in _type_nodes(s):
         d = n.data

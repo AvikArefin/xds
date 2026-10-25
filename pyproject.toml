@@ -1,7 +1,7 @@
 [project]
 name = "xds"
-version = "2.0.0"
-description = "Local design editor for social-media graphics that agents can drive"
+version = "3.0.0"
+description = "Local design editor for social-media graphics that agents can drive; Blender renders the 3D"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
@@ -12,7 +12,6 @@ dependencies = [
     "playwright>=1.48",
     "pillow>=11",
     "numpy>=2",
-    "opencv-contrib-python-headless>=4.10",
     "httpx>=0.27",
     "python-multipart>=0.0.32",
 ]

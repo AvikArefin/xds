@@ -1,4 +1,5 @@
-"""Through the real browser: stacked text, `xds measure`, per-object `place` and landscape screens."""
+"""Through Blender and the real browser: stacked text, `xds measure`, per-object `place` and
+landscape screens."""
 
 import json
 import shutil
@@ -12,13 +13,13 @@ from xds import project as proj
 from xds.api import STUDIO_DIST
 from xds.models import SlideMeasure
 
-from .conftest import edit
+from .conftest import edit, has_blender
 
 EXAMPLE = Path(__file__).parent / "fixtures" / "example"
 U = 8  # the spacing unit at 1080 px wide
 
-pytestmark = pytest.mark.skipif(not (STUDIO_DIST / "index.html").exists(),
-                                reason="needs a built studio (npm run build)")
+pytestmark = [pytest.mark.skipif(not (STUDIO_DIST / "index.html").exists(), reason="needs a built studio (npm run build)"),
+              pytest.mark.skipif(not has_blender(), reason="needs Blender (the scene renderer)")]
 
 LANDSCAPE_PAGE = """<!doctype html><html><body style="margin:0">
 <div style="position:absolute;left:0;top:0;bottom:0;width:50%;background:#ff0000"></div>
@@ -50,12 +51,13 @@ def example(tmp_path_factory):
     def change(d):
         b2 = node(d, "s2", "b2")
         b2["box"]["y"] = 0
-        b2["data"]["stack"] = {"below": "h2", "gap": 3}
+        b2["layout"] = {"stack": {"below": "h2", "gap": 3}}
         phone2 = node(d, "s2", "phone-s2")["data"]
         phone2["pose"]["rotation"] = [0, 0, 90]
         phone2["screens"] = {"Screen": "cam"}
         node(d, "s1", "phone-s1")["data"]["place"] = {"x": 30, "y": 50, "height": 40}
         node(d, "s1", "podium-s1")["data"]["place"] = {"x": 72, "y": 64, "height": 12}
+        d["render"] = {"samples": 8}   # a quick final render
     edit(root, change)
     assert proj.load(root).ok, proj.load(root).findings
     return root
@@ -75,7 +77,7 @@ def test_measure_places_a_stacked_block_ink_to_ink(example):
     assert rows["b2"]["lineCount"] == len(rows["b2"]["lines"]) >= 1 and rows["b2"]["fitH"] > 0
     assert rows["b2"]["contrast"]["lcMin"] in (45, 60, 75)
     assert set(report["checks"]) >= {"WIDOW", "TEXT_CLIPPED", "SPACING_OFF_SCALE"}
-    assert not {"LOW_CONTRAST", "SUBJECT_TOO_SMALL"} & set(report["checks"])
+    assert "LOW_CONTRAST" not in set(report["checks"])
 
 
 def test_render_matches_measure_and_places_objects(example):
@@ -100,11 +102,11 @@ def test_render_matches_measure_and_places_objects(example):
     assert 100 * (podium.x + podium.w / 2) / W == pytest.approx(72, abs=2)
 
     # a landscape page is drawn upright on a phone turned with its top to the left
-    screen = by_id["s2"].screens[0]
-    assert screen.screen_id == "cam" and screen.rect.w > screen.rect.h
+    phone2 = next(n for n in by_id["s2"].nodes if n.id == "phone-s2").box
+    assert phone2.w > phone2.h   # the phone lies on its side
     png = Image.open(result.slides[1].png).convert("RGB")
-    cy = screen.rect.y + screen.rect.h / 2
-    left = png.getpixel((int(screen.rect.x + 0.3 * screen.rect.w), int(cy)))
-    right = png.getpixel((int(screen.rect.x + 0.7 * screen.rect.w), int(cy)))
+    cy = phone2.y + phone2.h / 2
+    left = png.getpixel((int(phone2.x + 0.3 * phone2.w), int(cy)))
+    right = png.getpixel((int(phone2.x + 0.7 * phone2.w), int(cy)))
     assert left[0] > 200 and left[2] < 60, left     # the page's left half: red
     assert right[2] > 200 and right[0] < 60, right  # its right half: blue

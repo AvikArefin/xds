@@ -155,7 +155,7 @@ def test_expressive_unreadable_cover(tmp_path):
     f = found["EXPRESSIVE_UNREADABLE"][0]
     assert f.severity == "error" and f.nodes == ["shift", "over"] and f.measured["coveredPct"] > 30
     assert "TEXT_OVERLAP" in found      # the collision rule still fires
-    c.nodes[1]["data"]["decorative"] = True
+    c.nodes[0]["data"]["decorative"] = True
     assert "EXPRESSIVE_UNREADABLE" not in rules_of(c.run())
 
 

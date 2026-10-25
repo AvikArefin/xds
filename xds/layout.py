@@ -1,8 +1,8 @@
 """`xds measure`: where the text lands, without rendering the slide.
 
-Headless Chromium lays out only the type layer (no 3D, no backgrounds, no images), so this takes
+Headless Chromium lays out only the type layer (no scene, no images), so this takes
 about a second for a whole deck instead of a full render. For every text block it reports the
-real line breaks, the ink extent, the height the box must have, stacked positions (`data.stack`)
+real line breaks, the ink extent, the height the box must have, stacked positions (`layout.stack`)
 and the contrast minimum for its size; then it runs the audit rules that need nothing but text
 geometry (sizes, lines, widows, overlaps, clipping, margins, text-to-text spacing). Contrast, the
 product, images and composition need `xds audit`.
@@ -70,9 +70,10 @@ def node_report(n: MeasuredNode, src: TypeNode, project: Project, t: Thresholds)
     if n.content_height is not None:
         row["textHeight"] = _pct(n.content_height, H)
         row["fitH"] = round(100 * (n.content_height + 1) / H + 0.005, 2)  # the smallest box.h that holds it
-    if src.data.stack:
-        s = src.data.stack
-        row["stack"] = {"below" if s.below else "above": s.anchor, "gap": s.gap, "y": row["box"]["y"]}
+    s = src.layout.stack if src.layout else None
+    if s is not None:
+        where = "below" if s.below else "above" if s.above else "rightOf" if s.right_of else "leftOf"
+        row["stack"] = {where: s.anchor, "gap": s.gap, ("y" if s.axis == "y" else "x"): row["box"][s.axis]}
     return row
 
 

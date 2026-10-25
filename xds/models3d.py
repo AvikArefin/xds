@@ -1,4 +1,4 @@
-"""3D models: inspect GLB files, convert .gltf/.dae to .glb, register them, check render nodes.
+"""3D models: inspect GLB files, convert .gltf to .glb, register them, check render nodes.
 
 Inspection uses the standard library only: it reads the GLB header and JSON chunk (never the
 binary chunk), so it works on Draco- and Meshopt-compressed files too. Everything it reports
@@ -10,18 +10,17 @@ comes from the glTF JSON:
 - **parts**: every named node, with its parent, pivot (= local translation) and joint limits from
   `extras.xds.limits` (also accepted: `extras["xds.limits"]`, or either as a JSON string);
 - **clips**: animations with durations (the largest sampler input `max`); unnamed clips are named
-  `animation_<i>` like three's GLTFLoader;
+  `animation_<i>`;
 - **screens**: nodes with a mesh whose name (before any `.suffix`) ends in "screen"
   (`Screen`, `Screen.001`, `CoverScreen`), with the aspect ratio of their world bounds and the
   closest device preset resized to that aspect.
 
-Conversion (`add`, `inspect` of non-GLB files) shells out: `.gltf` → `npx --no-install
-gltf-transform copy`; `.dae` → three's ColladaLoader + GLTFExporter in headless Chromium.
+Conversion (`add`, `inspect` of a .gltf) shells out to `npx --no-install gltf-transform copy`.
+Collada (.dae) is not accepted: Blender, the scene renderer, dropped it in version 5.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import math
@@ -37,16 +36,16 @@ from .models import Asset, Finding, Pose, Project, RenderNode, SceneObject
 
 REPO_ROOT = Path(__file__).resolve().parent.parent  # where node_modules lives
 
-# What the studio's loader (drei useGLTF: GLTFLoader + DRACOLoader + MeshoptDecoder, three r170)
-# can decode. KHR_texture_basisu needs a KTX2Loader, which the studio does not configure.
+# What the scene renderer's glTF importer (Blender 5.2's io_scene_gltf2) decodes. AVIF and
+# KHR_texture_basisu (KTX2) textures are not among them.
 SUPPORTED_EXTENSIONS = {
-    "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_mesh_quantization",
-    "KHR_texture_transform", "KHR_materials_unlit", "KHR_materials_emissive_strength",
-    "KHR_materials_clearcoat", "KHR_materials_ior", "KHR_materials_sheen",
-    "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_volume",
-    "KHR_materials_iridescence", "KHR_materials_anisotropy", "KHR_materials_dispersion",
-    "KHR_materials_variants", "KHR_lights_punctual", "EXT_texture_webp", "EXT_texture_avif",
-    "EXT_mesh_gpu_instancing",
+    "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression",
+    "KHR_mesh_quantization", "KHR_texture_transform", "KHR_materials_unlit",
+    "KHR_materials_emissive_strength", "KHR_materials_clearcoat", "KHR_materials_ior",
+    "KHR_materials_sheen", "KHR_materials_specular", "KHR_materials_transmission",
+    "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_anisotropy",
+    "KHR_materials_dispersion", "KHR_materials_variants", "KHR_lights_punctual",
+    "KHR_animation_pointer", "EXT_texture_webp", "EXT_mesh_gpu_instancing",
 }
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -224,7 +223,7 @@ def inspect_json(doc: dict[str, Any], *, file_size: int = 0) -> dict[str, Any]:
     unsupported_required = [e for e in required if e not in SUPPORTED_EXTENSIONS]
     unsupported_optional = [e for e in used if e not in SUPPORTED_EXTENSIONS and e not in required]
     if unsupported_required:
-        errors.append("required extensions the studio can't load: "
+        errors.append("required extensions the scene renderer (Blender) can't load: "
                       + ", ".join(unsupported_required))
 
     nodes = doc.get("nodes") or []
@@ -306,7 +305,7 @@ def _warnings(r: dict[str, Any], b: Bounds, bad_required: list[str],
               bad_optional: list[str]) -> list[dict[str, Any]]:
     out = []
     if bad_required:
-        out.append(_warn("MODEL_UNSUPPORTED_EXTENSION", "Required extensions the studio can't "
+        out.append(_warn("MODEL_UNSUPPORTED_EXTENSION", "Required extensions the scene renderer can't "
                          f"load: {', '.join(bad_required)}. Re-export without them.", "error",
                          extensions=bad_required))
     if bad_optional:
@@ -383,7 +382,7 @@ def inspect(path: Path) -> dict[str, Any]:
 # --- conversion ------------------------------------------------------------------------------
 
 def convert(src: Path, out: Path) -> tuple[Path, list[dict[str, Any]]]:
-    """Convert a .gltf or .dae file into `out` (.glb). Returns the path and any warnings."""
+    """Convert a .gltf file into `out` (.glb) (a .glb is copied). Returns the path and any warnings."""
     from .project import XdsError
 
     suffix = src.suffix.lower()
@@ -393,9 +392,10 @@ def convert(src: Path, out: Path) -> tuple[Path, list[dict[str, Any]]]:
     if suffix == ".gltf":
         return _convert_gltf(src, out), []
     if suffix == ".dae":
-        return _convert_dae(src, out)
-    raise XdsError("MODEL_FORMAT", f"'{src.name}': models must be .glb, .gltf or .dae",
-                   status=422)
+        raise XdsError("MODEL_FORMAT", f"'{src.name}': Collada (.dae) can't be imported: the scene renderer is "
+                       "Blender, and Blender 5 dropped Collada. Export glTF (.glb) from the source tool "
+                       "(Blender 4.x still imports .dae and exports .glb).", status=422)
+    raise XdsError("MODEL_FORMAT", f"'{src.name}': models must be .glb or .gltf", status=422)
 
 
 def _convert_gltf(src: Path, out: Path) -> Path:
@@ -407,91 +407,6 @@ def _convert_gltf(src: Path, out: Path) -> Path:
         raise XdsError("MODEL_CONVERT_FAILED", f"gltf-transform copy failed: "
                        f"{(proc.stderr or proc.stdout).strip()[-800:]}", status=422)
     return out
-
-
-_DAE_PAGE = """<!doctype html><html><head><script type="importmap">
-{"imports": {"three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/"}}
-</script></head><body><script type="module">
-import * as THREE from "three";
-import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
-import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-window.convert = async (url) => {
-  const collada = await new ColladaLoader().loadAsync(url);
-  const scene = collada.scene;
-  const drop = [];
-  let approximated = 0;
-  scene.traverse((o) => {
-    if (o.isLight || o.isCamera) drop.push(o);
-    if (!o.isMesh) return;
-    const swap = (m) => {
-      if (m.isMeshStandardMaterial || m.isMeshBasicMaterial) return m;
-      approximated++;
-      const shininess = m.shininess ?? 30;
-      return new THREE.MeshStandardMaterial({
-        name: m.name, color: m.color, map: m.map, normalMap: m.normalMap ?? null,
-        emissive: m.emissive ?? new THREE.Color(0), emissiveMap: m.emissiveMap ?? null,
-        opacity: m.opacity, transparent: m.transparent, side: m.side,
-        alphaMap: m.alphaMap ?? null, metalness: 0,
-        roughness: Math.min(1, Math.sqrt(2 / (shininess + 2))),
-      });
-    };
-    o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
-  });
-  drop.forEach((o) => o.parent && o.parent.remove(o));
-  const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
-  let s = ""; const bytes = new Uint8Array(glb);
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return { glb: btoa(s), approximated };
-};
-window.ready = true;
-</script></body></html>"""
-
-
-def _convert_dae(src: Path, out: Path) -> tuple[Path, list[dict[str, Any]]]:
-    """Collada → GLB in headless Chromium with three's ColladaLoader and GLTFExporter."""
-    from playwright.sync_api import sync_playwright
-
-    from .project import XdsError
-
-    three = REPO_ROOT / "node_modules" / "three"
-    base = src.resolve().parent
-    origin = "http://xds.convert"
-
-    def handle(route: Any) -> None:
-        path = route.request.url[len(origin):].split("?")[0]
-        if path == "/":
-            return route.fulfill(body=_DAE_PAGE, content_type="text/html")
-        root, rel = (three, path[len("/three/"):]) if path.startswith("/three/") else \
-            (base, path[len("/model/"):]) if path.startswith("/model/") else (None, "")
-        from urllib.parse import unquote
-        target = (root / unquote(rel)).resolve() if root else None
-        if target is None or root not in target.parents or not target.is_file():
-            return route.fulfill(status=404, body="not found")
-        ctype = "text/javascript" if target.suffix == ".js" else None
-        return route.fulfill(path=str(target), content_type=ctype) if ctype else \
-            route.fulfill(path=str(target))
-
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            page = browser.new_page()
-            page.route(f"{origin}/**", handle)
-            page.goto(f"{origin}/")
-            page.wait_for_function("window.ready === true", timeout=30_000)
-            from urllib.parse import quote
-            res = page.evaluate("(u) => window.convert(u)", f"{origin}/model/{quote(src.name)}")
-            browser.close()
-    except Exception as e:  # noqa: BLE001 - surface any browser failure as one error
-        raise XdsError("MODEL_CONVERT_FAILED", f"Collada conversion failed: {e}", status=422) from e
-    out.write_bytes(base64.b64decode(res["glb"]))
-    notes = []
-    if res["approximated"]:
-        notes.append(_warn("MODEL_MATERIALS_APPROXIMATED",
-                           f"{res['approximated']} Collada Phong/Lambert material(s) were "
-                           "approximated as PBR (metalness 0, roughness from shininess). If the "
-                           "result looks wrong, re-export from the source tool as glTF.",
-                           count=res["approximated"]))
-    return out, notes
 
 
 def _gltf_dependencies(src: Path) -> list[Path]:
@@ -626,7 +541,7 @@ def add(root: Path, file: Path, *, id: str, name: str | None = None, slide: str 
             raise XdsError("MODEL_INVALID", "; ".join(info["errors"]), status=422,
                            details=info["warnings"])
         shutil.copyfile(glb, dest)
-    source = _keep_source(root, file, id) if file.suffix.lower() in (".gltf", ".dae") else None
+    source = _keep_source(root, file, id) if file.suffix.lower() == ".gltf" else None
 
     rel = dest.relative_to(root).as_posix()
     asset = project.asset(id)
@@ -721,7 +636,7 @@ def vendor(root: Path, asset_id: str) -> dict[str, Any]:
 
 
 def _keep_source(root: Path, file: Path, id: str) -> str | None:
-    """Copy an original .gltf/.dae (with its .bin and textures) into sources/<id>/."""
+    """Copy an original .gltf (with its .bin and textures) into sources/<id>/."""
     sources = root / "sources"
     if sources.resolve() in file.parents:
         return file.relative_to(root).as_posix()

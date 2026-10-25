@@ -19,8 +19,8 @@ def test_build_target_reflows_and_mirrors(blank):
     assert t["root"] == str(troot) and t["orientation"] == "landscape"
     doc = json.loads((troot / "project.json").read_text())
     assert doc["format"] == {"preset": "linkedin-landscape", "width": 1200, "height": 627}
-    assert doc["slides"][0]["nodes"][1]["variants"]["landscape"]["box"]["w"] == 30   # variants travel as-is
-    assert (troot / "designs" / "solid.svg").is_file() and (troot / "fonts" / "Inter.woff2").is_file()
+    assert doc["slides"][0]["nodes"][0]["variants"]["landscape"]["box"]["w"] == 30   # variants travel as-is
+    assert (troot / "fonts" / "Inter.woff2").is_file()
     assert (troot / "assets" / "logo.png").read_bytes() == b"\x89PNG"
     rec = targets.source_of(troot)
     assert rec["preset"] == "linkedin-landscape" and rec["sourceFormat"] == "instagram-portrait"
@@ -29,7 +29,7 @@ def test_build_target_reflows_and_mirrors(blank):
     loaded = proj.load(troot)
     assert loaded.ok, loaded.findings
     p = loaded.project
-    assert p.orientation == "landscape" and p.effective_nodes(p.slides[0])[1].box.w == 30
+    assert p.orientation == "landscape" and p.effective_nodes(p.slides[0])[0].box.w == 30
     # the source is untouched
     assert json.loads((blank / "project.json").read_text())["format"]["preset"] == "instagram-portrait"
     # rebuilding refreshes the mirror (a stale file goes away)

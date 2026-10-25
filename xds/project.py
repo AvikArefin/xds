@@ -1,7 +1,7 @@
 """Load, check, hash, save and watch a project directory.
 
 The gate: every load, save, audit and export validates `project.json` with the Pydantic models
-and then checks references between its parts (roles, assets, designs, objects, colors, paths).
+and then checks references between its parts (roles, assets, objects, screens, colors, paths).
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from .models import (
     SCHEMA_VERSION,
     VARIANT_KEYS,
     Finding,
-    GroundNode,
     ImageNode,
     Project,
     RenderNode,
@@ -40,7 +39,7 @@ SHAPE_PARAMS: dict[str, tuple[str, ...]] = {
 }
 
 PROJECT_FILE = "project.json"
-SOURCE_DIRS = ("designs", "screens", "assets", "fonts")
+SOURCE_DIRS = ("screens", "assets", "fonts")
 HASH_LENGTH = 16
 RESOURCES = Path(__file__).parent / "resources"
 
@@ -48,9 +47,8 @@ RESOURCES = Path(__file__).parent / "resources"
 STRUCTURAL_RULES = frozenset({
     "INVALID_JSON", "SCHEMA_INVALID", "MIGRATION_NEEDED", "PATH_ESCAPE", "PATH_LOCATION",
     "MISSING_FILE", "UNKNOWN_FORMAT", "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE",
-    "UNKNOWN_ASSET", "ASSET_KIND", "UNKNOWN_MATERIAL", "UNKNOWN_OBJECT", "UNKNOWN_DESIGN",
+    "UNKNOWN_ASSET", "ASSET_KIND", "UNKNOWN_MATERIAL", "UNKNOWN_OBJECT",
     "UNKNOWN_SCREEN", "NOT_A_MODEL", "UNKNOWN_RULE", "UNKNOWN_THRESHOLD", "NOT_WAIVABLE",
-    "DESIGN_INVALID", "DESIGN_UNKNOWN_PARAM", "DESIGN_BAD_EXPRESSION", "DESIGN_VALUE_TYPE",
     "UNKNOWN_PART", "UNKNOWN_CLIP", "PART_OUT_OF_RANGE", "MODEL_INVALID",
     "SCREEN_ASPECT_MISMATCH", "STACK_ANCHOR", "STACK_CYCLE", "VARIANT_INVALID",
 })
@@ -99,7 +97,7 @@ def resolve_asset(root: Path, rel: str) -> Path:
 # --- hashing ---------------------------------------------------------------------------------
 
 def source_files(root: Path) -> list[Path]:
-    """The files the source hash covers: project.json, designs/, screens/, assets/, fonts/."""
+    """The files the source hash covers: project.json, screens/, assets/, fonts/."""
     files = [root / PROJECT_FILE] if (root / PROJECT_FILE).exists() else []
     for d in SOURCE_DIRS:
         base = root / d
@@ -174,7 +172,7 @@ def _json_path(loc: tuple[Any, ...], raw: Any) -> str:
     for item in loc:
         if isinstance(item, int):
             parts.append(f"[{item}]")
-        elif item in ("ground", "image", "type", "render", "frame", "free") and parts:
+        elif item in ("image", "type", "render", "frame", "free") and parts:
             continue  # discriminated-union tags, not keys
         else:
             parts.append(("." if parts else "") + str(item))
@@ -233,7 +231,7 @@ def read_raw(root: Path) -> dict[str, Any]:
 def load(path: str | Path, *, deep: bool = True) -> Loaded:
     """Read and validate a project. Never raises for content problems: they become findings.
 
-    `deep` also runs the checks that open other files (designs, GLB models, screens).
+    `deep` also runs the checks that open other files (GLB models, screens).
     """
     root = find_root(path)
     shash, fhash = source_hash(root), project_file_hash(root)
@@ -317,11 +315,20 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
         if target and a.kind == "model" and target.suffix.lower() != ".glb":
             out.append(_f("ASSET_KIND", f"assets[{i}].path",
                           f"Model asset '{a.id}' must be a .glb file.",
-                          "Import it with `xds model add`, which converts .gltf and .dae."))
+                          "Import it with `xds model add`, which converts .gltf."))
     for i, s in enumerate(p.screens):
         file(s.path, f"screens[{i}].path", "screens")
     if p.lighting:
         color(p.lighting.tint, "lighting.tint")
+
+    def paint(value: str | None, path: str, **kw: Any) -> None:
+        """A backdrop color: a brand token or #rrggbb."""
+        if value is not None and p.color_hex(value) is None:
+            out.append(_f("UNKNOWN_COLOR", path, f"'{value}' is neither a brand color nor #rrggbb.",
+                          f"Use #rrggbb or one of: {', '.join(sorted(colors))}.", **kw))
+
+    paint(p.backdrop.color, "backdrop.color")
+    paint(p.backdrop.floor, "backdrop.floor")
 
     for i, o in enumerate(p.objects):
         if o.asset is not None:
@@ -334,7 +341,6 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
         if o.material is not None and o.material not in materials:
             out.append(_f("UNKNOWN_MATERIAL", f"objects[{i}].material", f"No material '{o.material}'."))
 
-    designs_used: dict[str, list[tuple[str, GroundNode, str]]] = {}
     from .audit import registry  # rule names, for exceptions and rules overrides
 
     known_rules = registry.rule_names()
@@ -370,6 +376,9 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
             out += _check_layout(slide.nodes, sp, slide.id, slide.groups)
             if slide.lighting:
                 color(slide.lighting.tint, f"{sp}.lighting.tint", slide_id=slide.id)
+            if slide.backdrop:
+                paint(slide.backdrop.color, f"{sp}.backdrop.color", slide_id=slide.id)
+                paint(slide.backdrop.floor, f"{sp}.backdrop.floor", slide_id=slide.id)
             exceptions(slide.exceptions, f"{sp}.exceptions", slide_id=slide.id)
         for ni, node in enumerate(nodes):
             np_ = f"{sp}.nodes[{ni}]"
@@ -402,12 +411,6 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
                 if a is None or a.kind not in ("image", "svg"):
                     out.append(_f("UNKNOWN_ASSET", f"{np_}.data.asset",
                                   f"'{node.data.asset}' is not an image or svg asset.", **kw))
-            elif isinstance(node, GroundNode):
-                designs_used.setdefault(node.data.design, []).append((np_, node, slide.id if slide is not None else None))
-                if not (root / "designs" / f"{node.data.design}.svg").exists():
-                    out.append(_f("UNKNOWN_DESIGN", f"{np_}.data.design",
-                                  f"No design 'designs/{node.data.design}.svg'.",
-                                  "Add one with `xds design add`.", **kw))
             elif isinstance(node, RenderNode):
                 o = objects.get(node.data.object)
                 if o is None:
@@ -422,9 +425,8 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
                                   "parts, animation and screens need a model object.", **kw))
 
     if deep:
-        from . import designs, models3d
+        from . import models3d
 
-        out += designs.check(root, p, designs_used)
         out += models3d.check_project(root, p)
     return out
 
@@ -463,7 +465,7 @@ def _check_layout(nodes: list[Any], sp: str, slide_id: str | None, groups: dict[
     (GROUP_UNKNOWN). Master nodes (`sp == "master"`) relate to master nodes only."""
     out: list[Finding] = []
     by_id = {n.id: n for n in nodes}
-    two_d = (TypeNode, ImageNode, GroundNode)
+    two_d = (TypeNode, ImageNode)
     where = "in the master" if slide_id is None else "on this slide"
     # every relation that makes `a` depend on `b`, for the cycle check
     edges: dict[str, set[str]] = {}
@@ -471,8 +473,8 @@ def _check_layout(nodes: list[Any], sp: str, slide_id: str | None, groups: dict[
         if isinstance(node, RenderNode):
             continue
         layout = node.layout
-        stack = (layout.stack if layout and layout.stack else None) or (node.data.stack if isinstance(node, TypeNode) else None)
-        stack_path = (f"{sp}.nodes[{ni}].layout.stack" if layout and layout.stack else f"{sp}.nodes[{ni}].data.stack")
+        stack = layout.stack if layout else None
+        stack_path = f"{sp}.nodes[{ni}].layout.stack"
         kw = {"nodes": [node.id], "slide_id": slide_id}
         candidates = ", ".join(n.id for n in nodes if n.id != node.id and isinstance(n, two_d)) or "(none)"
 
@@ -492,7 +494,7 @@ def _check_layout(nodes: list[Any], sp: str, slide_id: str | None, groups: dict[
             if why:
                 out.append(_f("STACK_ANCHOR", f"{stack_path}.{key}",
                               f"'{node.id}' stacks {key} '{stack.anchor}', which {why}.",
-                              f"Anchor it to a text, image or background node {where}: {candidates}.", **kw))
+                              f"Anchor it to a text or image node {where}: {candidates}.", **kw))
             else:
                 edges.setdefault(node.id, set()).add(stack.anchor)
         if layout and layout.align:
@@ -501,7 +503,7 @@ def _check_layout(nodes: list[Any], sp: str, slide_id: str | None, groups: dict[
                 if why:
                     out.append(_f("ALIGN_TARGET", f"{sp}.nodes[{ni}].layout.align[{ai}].node",
                                   f"'{node.id}' aligns its {al.edge} with '{al.node}', which {why}.",
-                                  f"Align it with a text, image or background node {where}: {candidates}.", **kw))
+                                  f"Align it with a text or image node {where}: {candidates}.", **kw))
                     continue
                 edges.setdefault(node.id, set()).add(al.node)
                 if stack is not None:
@@ -610,11 +612,8 @@ def init(path: str | Path, *, name: str | None = None, preset: str = "instagram-
         elif not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
-    for d in ("designs", "screens", "assets", "sources"):  # fonts come from the xds font library
+    for d in ("screens", "assets", "sources"):  # fonts come from the xds font library
         (root / d).mkdir(exist_ok=True)
-    solid = root / "designs" / "solid.svg"  # the template's slide background
-    if not solid.exists():
-        shutil.copyfile(RESOURCES / "designs" / "solid.svg", solid)
 
     doc = json.loads((template / PROJECT_FILE).read_text())
     slug = re.sub(r"[^a-z0-9]+", "-", (name or root.name).lower()).strip("-") or "project"
