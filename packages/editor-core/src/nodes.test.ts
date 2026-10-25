@@ -5,13 +5,10 @@ import {
   updateNodes,
   allNodeIds,
   addSlide,
-  coversCanvas,
-  slideBackground,
   cloneNodes,
   deleteSlide,
   duplicateNodes,
   duplicateSlide,
-  effectiveBackground,
   effectiveNodes,
   moveToMaster,
   moveToSlide,
@@ -31,17 +28,18 @@ const guide = { width: 1080, height: 1350, u: 8, margins: { top: 64, right: 64, 
 
 function project(): Project {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     id: "p",
     name: "P",
     format: { preset: "instagram-portrait", width: 1080, height: 1350 },
     brand: { colors: [{ name: "paper", hex: "#ffffff" }], typography: {} },
+    backdrop: { kind: "solid", color: "paper" },
     objects: [{ id: "bottle", name: "Bottle", kind: "model", asset: "bottle", pose: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }],
     slides: [
       {
         id: "s1",
         nodes: [
-          { id: "bg", layer: "ground", box: { x: 0, y: 0, w: 100, h: 100 }, data: { design: "sweep" } },
+          { id: "bg", layer: "image", box: { x: 0, y: 0, w: 100, h: 100 }, data: { shape: "rect", stroke: { width: 0.5 } } },
           { id: "title", layer: "type", box: { x: 10, y: 10, w: 50, h: 10 }, data: { text: "Hi", role: "headline" } },
           {
             id: "obj",
@@ -181,15 +179,15 @@ describe("slides and removal", () => {
     expect(one.slides.map((s) => s.id)).toEqual(["s1"]);
   });
 
-  it("a new slide copies the full-canvas background of the slide it follows", () => {
-    const a = addSlide(project(), "s1");
+  it("a new slide stands in front of the backdrop of the slide it follows", () => {
+    const p = project();
+    p.slides[0].backdrop = { kind: "sweep" };
+    const a = addSlide(p, "s1");
     const added = a.project.slides.find((s) => s.id === a.id)!;
-    expect(added.nodes).toEqual([
-      { id: "s3-background", layer: "ground", name: "Background", box: { x: 0, y: 0, w: 100, h: 100 }, data: { design: "sweep" } },
-    ]);
-    expect(slideBackground(added)?.data.design).toBe("sweep");
-    expect(addSlide(project(), "s2").project.slides[2].nodes).toEqual([]); // s2 has none to copy
-    expect(coversCanvas({ id: "g", layer: "ground", box: { x: 0, y: 0, w: 100, h: 90 }, data: { design: "x" } })).toBe(false);
+    expect(added.nodes).toEqual([]);
+    expect(added.backdrop).toEqual({ kind: "sweep" });
+    expect(added.backdrop).not.toBe(p.slides[0].backdrop); // a copy
+    expect(addSlide(p, "s2").project.slides[2].backdrop).toBeUndefined(); // s2 shows the project's
   });
 
   it("removes nodes", () => {
@@ -205,7 +203,8 @@ describe("copy and paste", () => {
       layer: "type",
       box: { x: 10, y: 40, w: 50, h: 5 },
       exceptions: [{ rule: "TYPE_SMALL", reason: "fine" }],
-      data: { text: "Note", role: "body", stack: { below: "sub", gap: 2 } },
+      layout: { stack: { below: "sub", gap: 2 } },
+      data: { text: "Note", role: "body" },
     } as TypeNode);
     return p;
   };
@@ -217,13 +216,13 @@ describe("copy and paste", () => {
     );
     expect([sub.id, note.id]).toEqual(["sub-2", "note-2"]);
     expect(note.exceptions).toBeUndefined();
-    expect((note as TypeNode).data.stack).toEqual({ below: "sub-2", gap: 2 });
+    expect((note as TypeNode).layout?.stack).toEqual({ below: "sub-2", gap: 2 });
   });
 
   it("cloneNodes keeps an anchor that is on the target slide and drops one that is not", () => {
     const note = findNode(stacked(), "note")!.node;
-    expect((cloneNodes([note], new Set(["note"]), new Set(["sub"]))[0] as TypeNode).data.stack).toEqual({ below: "sub", gap: 2 });
-    expect((cloneNodes([note], new Set(["note"]))[0] as TypeNode).data.stack).toBeUndefined();
+    expect((cloneNodes([note], new Set(["note"]), new Set(["sub"]))[0] as TypeNode).layout?.stack).toEqual({ below: "sub", gap: 2 });
+    expect((cloneNodes([note], new Set(["note"]))[0] as TypeNode).layout?.stack).toBeUndefined();
   });
 
   it("pastes onto another slide at the same box, appended", () => {
@@ -233,7 +232,7 @@ describe("copy and paste", () => {
     expect(ids(r.project, 1)).toEqual(["title-2", "note-2"]);
     const copy = findNode(r.project, "title-2")!.node as TypeNode;
     expect(copy.box).toEqual({ x: 10, y: 10, w: 50, h: 10 });
-    expect((findNode(r.project, "note-2")!.node as TypeNode).data.stack).toBeUndefined(); // "sub" is not on s2
+    expect((findNode(r.project, "note-2")!.node as TypeNode).layout?.stack).toBeUndefined(); // "sub" is not on s2
     expect(ids(r.project, 0)).toEqual(["bg", "title", "obj", "sub", "cta", "note"]); // the source is untouched
   });
 
@@ -260,7 +259,7 @@ describe("copy and paste", () => {
     const p = stacked();
     p.slides[0].name = "Cover";
     p.slides[0].camera = { mode: "frame", yaw: 10 };
-    p.slides[0].exceptions = [{ rule: "UNCOVERED_CANVAS", reason: "x" }];
+    p.slides[0].exceptions = [{ rule: "CROWDED", reason: "x" }];
     const r = duplicateSlide(p, p.slides[0], "s1");
     expect(r.id).toBe("s3");
     expect(r.project.slides.map((s) => s.id)).toEqual(["s1", "s3", "s2"]);
@@ -269,7 +268,7 @@ describe("copy and paste", () => {
     expect(copy.camera).toEqual({ mode: "frame", yaw: 10 });
     expect(copy.exceptions).toBeUndefined();
     expect(ids(r.project, 1)).toEqual(["bg-2", "title-2", "obj-2", "sub-2", "cta-2", "note-2"]);
-    expect((findNode(r.project, "note-2")!.node as TypeNode).data.stack).toEqual({ below: "sub-2", gap: 2 });
+    expect((findNode(r.project, "note-2")!.node as TypeNode).layout?.stack).toEqual({ below: "sub-2", gap: 2 });
     expect((findNode(r.project, "obj-2")!.node as RenderNode).data.object).toBe("bottle");
     expect((findNode(r.project, "title-2")!.node as TypeNode).box).toEqual({ x: 10, y: 10, w: 50, h: 10 });
     expect(duplicateSlide(p, p.slides[1]).project.slides.map((s) => s.id)).toEqual(["s1", "s2", "s3"]);
@@ -285,8 +284,6 @@ describe("master nodes", () => {
     expect(effectiveNodes(p, p.slides[0]).map((n) => n.id)).toEqual(["bg", "title", "obj", "sub", "cta"]);
     expect(effectiveNodes(p, { ...p.slides[1], master: false })).toEqual([]);
     expect(effectiveNodes(p, { ...p.slides[1], master: ["bg"] })).toEqual([]);
-    expect(effectiveBackground(p, p.slides[1])?.id).toBe("bg");
-    expect(effectiveBackground(project(), project().slides[1])).toBeUndefined();
   });
 
   it("edits and removes a master node through the slide it is seen on", () => {
@@ -299,7 +296,7 @@ describe("master nodes", () => {
     expect(allNodeIds(p).has("bg")).toBe(true);
   });
 
-  it("moves a master node back onto one slide, and a new slide skips the background copy while a master covers the canvas", () => {
+  it("moves a master node back onto one slide; a new slide shows the masters without copies", () => {
     const p = moveToMaster(project(), "s1", "bg");
     expect(addSlide(p, "s1").project.slides[1].nodes).toEqual([]);
     const back = moveToSlide(p, "s2", "bg");

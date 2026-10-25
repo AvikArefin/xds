@@ -134,9 +134,6 @@
   position: absolute;
   overflow: hidden;
 }
-.thumb-ground {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.12));
-}
 .thumb-image img {
   width: 100%;
   height: 100%;
@@ -643,3 +640,143 @@
   min-width: 0;
 }
 
+
+/* --- the Layout section: pin diagram, relation list --- */
+.layout-attach {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 4px 0 8px;
+}
+.layout-attach-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.pin-diagram {
+  flex: none;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+.pin-box {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px dashed var(--border-strong);
+}
+.pin-bar {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--border-strong);
+  cursor: pointer;
+}
+.pin-bar:hover {
+  background: var(--text-dim);
+}
+.pin-bar.on {
+  background: var(--accent);
+}
+.pin-bar.top,
+.pin-bar.bottom {
+  left: 12px;
+  right: 12px;
+  height: 4px;
+}
+.pin-bar.top {
+  top: -3px;
+}
+.pin-bar.bottom {
+  bottom: -3px;
+}
+.pin-bar.left,
+.pin-bar.right {
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
+}
+.pin-bar.left {
+  left: -3px;
+}
+.pin-bar.right {
+  right: -3px;
+}
+.pin-bar.cx {
+  left: 30px;
+  top: 20px;
+  bottom: 20px;
+  width: 3px;
+}
+.pin-bar.cy {
+  top: 30px;
+  left: 20px;
+  right: 20px;
+  height: 3px;
+}
+.relation-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.relation-row {
+  display: grid;
+  grid-template-columns: 14px 1fr auto auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+.relation-row .icon {
+  color: var(--accent);
+}
+.relation-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.relation-row .num {
+  width: 74px;
+}
+.relation-row .sel {
+  max-width: 112px;
+}
+
+/* --- layer list: flow groups and what holds a block --- */
+.node-row.group-row .node-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.node-row.group-row .fold {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.node-row.nested {
+  padding-left: 22px;
+}
+.row-link {
+  display: inline-flex;
+  margin-left: 5px;
+  color: var(--accent);
+  vertical-align: -1px;
+}
+.thumb img.thumb-scene {
+  position: absolute;
+  inset: 0;
+}

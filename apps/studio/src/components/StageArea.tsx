@@ -4,17 +4,15 @@ import { EditableStage } from "./canvas/EditableStage";
 import { AlignBar } from "./inspectors/NodeInspectors";
 import { IconButton, Segmented } from "./ui";
 
-const KEY: Record<Mode, string> = { present: "1", type: "2", image: "3", render: "4", ground: "5" };
+const KEY: Record<Mode, string> = { present: "1", type: "2", image: "3", render: "4" };
 
 export function StageToolbar() {
-  const project = useStudio((s) => s.project)!;
   const mode = useStudio((s) => s.mode);
   const snap = useStudio((s) => s.snap);
   const showGuides = useStudio((s) => s.showGuides);
   const transformMode = useStudio((s) => s.transformMode);
-  const transformSpace = useStudio((s) => s.transformSpace);
   const st = useStudio.getState();
-  const layers = [...layerOrder(project)].reverse() as Layer[]; // front → back
+  const layers = [...layerOrder()].reverse() as Layer[]; // front → back
 
   return (
     <div className="stage-toolbar">
@@ -34,17 +32,9 @@ export function StageToolbar() {
             value={transformMode}
             onChange={st.setTransformMode}
             options={[
-              { value: "translate", label: "Move", title: "Move (gizmo)" },
-              { value: "rotate", label: "Rotate", title: "Rotate (gizmo)" },
-              { value: "scale", label: "Scale", title: "Scale (gizmo)" },
-            ]}
-          />
-          <Segmented
-            value={transformSpace}
-            onChange={st.setTransformSpace}
-            options={[
-              { value: "world", label: "World" },
-              { value: "local", label: "Local" },
+              { value: "translate", label: "Move", title: "Dragging an object moves it on the canvas (M)" },
+              { value: "rotate", label: "Turn", title: "Dragging an object turns it: sideways spins it, up and down tilts it (R)" },
+              { value: "scale", label: "Size", title: "Dragging an object up or down sizes it on the canvas (S)" },
             ]}
           />
         </>

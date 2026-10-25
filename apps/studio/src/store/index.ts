@@ -31,7 +31,7 @@ import type {
   Shape,
   Slide,
   TypeNode,
-  GroundNode,
+  Backdrop,
 } from "@xds/protocol";
 import {
   addNode,
@@ -63,20 +63,29 @@ import {
   updateNodes,
   updateRawNodes,
   updateSlide,
+  effectiveBackdrop,
+  followEdit,
+  withRelation,
+  withoutRelation,
+  wouldLoop,
+  type Relation,
+  type Ink,
   type AlignHow,
   type ReorderTo,
   type Edge as PinEdge,
   type LayoutPlacement,
 } from "@xds/editor-core";
 import type { LibraryLogo } from "../api";
+import { createSceneLoop, emptyScene, type SceneState } from "./scene";
 import { ServerError, server, subscribeEvents } from "./server";
-import type { DesignInfoJson, ExportEntry, GuideJson, Job, Mode, Notice, NoticeLevel } from "./types";
+import type { ExportEntry, GuideJson, Job, Mode, Notice, NoticeLevel } from "./types";
 import { boxPx, effectiveLighting, getSlide, nodesOf, slideNodes, typeStyle } from "./model";
 
 export * from "./types";
 export * from "./model";
+export { sceneSignature, type SceneImage, type SceneState } from "./scene";
 
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 type Tracked = Pick<StudioState, "project" | "selectedIds" | "activeSlideId" | "mode">;
 
@@ -103,7 +112,6 @@ export interface StudioState {
   project: Project | null;
   savedProject: Project | null;
   savedJson: string;
-  designs: Record<string, DesignInfoJson>;
   hash: string;
   fileHash: string;
   guide: GuideJson | null;
@@ -115,14 +123,18 @@ export interface StudioState {
   mode: Mode;
   activeSlideId: string;
   selectedIds: string[];
+  /** What dragging a 3D object does on the canvas: move it, turn it, or size it. */
   transformMode: "translate" | "rotate" | "scale";
-  transformSpace: "world" | "local";
+  /** A drag or a burst of wheel events is running (one undo step; the scene renders previews). */
+  gesturing: boolean;
   /** Editor-only locks (not saved: the schema has no lock field). */
   locked: Record<string, boolean>;
   /** Where the active slide's related nodes (pins, aligns, stacks, fit) landed, from the stage. Not saved, not in undo. */
   layout: Record<string, LayoutPlacement>;
   /** The sizes `fitWidth` chose for the active slide's text blocks (px), from the stage. Not saved, not in undo. */
   fitted: Record<string, number>;
+  /** The active slide's text ink, relative to each box (px), from the stage: attaching measures from it. View state. */
+  ink: Record<string, Ink>;
   /** What Copy took: nodes of one layer, or a whole slide. Editor-only, cleared when another project opens. */
   clipboard: Clipboard | null;
 
@@ -152,6 +164,9 @@ export interface StudioState {
   liveFindings: Finding[];
   /** The Live section of the audit panel is expanded. */
   liveOpen: boolean;
+
+  // --- scenes (Blender renders, per slide; store/scene.ts)
+  scenes: Record<string, SceneState>;
 
   // --- jobs
   jobs: Record<string, Job>;
@@ -185,16 +200,20 @@ export interface StudioActions {
   selectAll(): void;
   clearSelection(): void;
   setTransformMode(m: StudioState["transformMode"]): void;
-  setTransformSpace(s: StudioState["transformSpace"]): void;
   toggleLock(id: string): void;
   /** The stage resolved the layout relations: keep every decided box field in step (no undo step, not dirty). */
   syncLayout(placements: Map<string, LayoutPlacement>): void;
   /** The stage fitted text blocks to their width: remember the sizes for the inspector. */
   setFitted(sizes: Map<string, number>): void;
+  setInk(ink: Map<string, Ink>): void;
   /** Edit the selected nodes' `layout` (one undo step). `fn` returns the new layout, or undefined to clear it. */
   patchLayout(ids: string[], fn: (layout: Layout | undefined, node: Node) => Layout | undefined): void;
   /** Remove a relation and leave the box where the layout put it (one undo step). */
   detachLayout(ids: string[], which: "pin" | "align" | "stack" | "fit" | "all"): void;
+  /** Set one relation on a node (replacing what it conflicts with), measured so nothing moves (one undo step). */
+  attach(id: string, relation: Relation): void;
+  /** Remove one relation; the box stays where the layout put it. */
+  detach(id: string, relation: Relation): void;
   /** Make the selection a flow group on this slide (two or more 2D nodes), named after the first. */
   groupSelection(direction: "column" | "row"): void;
   /** Dissolve a group: its members keep their boxes where the flow left them. */
@@ -245,7 +264,6 @@ export interface StudioActions {
   addShapeNode(shape: Shape): void;
   /** Register a library logo as an asset (by reference) if the project hasn't yet, and place it. */
   addLibraryLogo(logo: LibraryLogo): void;
-  addBackground(designId: string): void;
   addShape(kind: SceneObject["kind"]): void;
   addObjectToSlide(objectId: string): void;
   commitPoses(poses: Record<string, Pose>): void;
@@ -253,10 +271,13 @@ export interface StudioActions {
   patchCamera(patch: Partial<FrameCamera>): void;
   patchLighting(patch: Partial<Lighting>, remove?: (keyof Lighting)[]): void;
   useLightingForAll(): void;
+  /** Override the project's backdrop on the active slide, field by field (`remove`: back to the project's). */
+  patchBackdrop(patch: Partial<Backdrop>, remove?: (keyof Backdrop)[]): void;
+  /** Make the active slide's backdrop the project's, for every slide. */
+  useBackdropForAll(): void;
 
   editProject(fn: (p: Project) => Project, what?: string): boolean;
   setFormat(fmt: Format): void;
-  setLayerOrder(order: Layer[]): void;
 
   addSlide(): void;
   duplicateSlide(id: string): void;
@@ -296,7 +317,6 @@ const initial: StudioState = {
   project: null,
   savedProject: null,
   savedJson: "",
-  designs: {},
   hash: "",
   fileHash: "",
   guide: null,
@@ -307,10 +327,11 @@ const initial: StudioState = {
   activeSlideId: "",
   selectedIds: [],
   transformMode: "translate",
-  transformSpace: "world",
+  gesturing: false,
   locked: {},
   layout: {},
   fitted: {},
+  ink: {},
   clipboard: null,
   zoom: "fit",
   fitZoom: 0.5,
@@ -328,6 +349,7 @@ const initial: StudioState = {
   hoverFinding: null,
   liveFindings: [],
   liveOpen: true,
+  scenes: {},
   jobs: {},
   exportBlocked: null,
   exportFormat: "png",
@@ -398,9 +420,7 @@ export const useStudio = create<Studio>()(
        * A node with a layout relation has its box written by the layout (see syncLayout), so an
        * edit that moves or resizes it (drag, nudge, align, a Transform field) is turned into the
        * relation's knob: a stack gap, a pin offset or an align offset, in u (whole units while
-       * Snap is on). When its anchor moved in the same edit, only the difference counts: blocks
-       * moved together keep their gap. A field the layout sizes (both edges pinned, fit to text)
-       * snaps back; detach the relation to size it by hand.
+       * Snap is on), and a flow group's order or pins (editor-core `followEdit`).
        */
       const withRelations = (prev: Project | null, next: Project): Project => {
         const s = get();
@@ -409,139 +429,27 @@ export const useStudio = create<Studio>()(
         if (!before || !after || before === after) return next;
         const W = next.format.width;
         const H = next.format.height;
-        const u = s.guide?.u ?? Math.max(4, Math.round(Math.min(W, H) / 135));
-        const round = s.snap ? 1 : 0;
-        const old = new Map(effectiveNodes(prev!, before).map((n) => [n.id, n]));
-        const afterNodes = effectiveNodes(next, after);
-        const reorders: [string, string][] = []; // a group member dragged past another: [id, over]
-        const groupPins = new Map<string, Pins>(); // a pinned group dragged as a whole: its new pins
-        const shift = (id: string, axis: "x" | "y"): number => {
-          const a = old.get(id);
-          const b = afterNodes.find((n) => n.id === id);
-          if (!a || !b || a.layer === "render" || b.layer === "render") return 0;
-          return axis === "x" ? ((b.box.x - a.box.x) / 100) * W : ((b.box.y - a.box.y) / 100) * H;
-        };
-        const edgeOf = (r: { x: number; y: number; w: number; h: number }, edge: string) =>
-          edge === "left" ? r.x : edge === "center" ? r.x + r.w / 2 : edge === "right" ? r.x + r.w : edge === "top" ? r.y : edge === "middle" ? r.y + r.h / 2 : r.y + r.h;
-        let changed = false;
-        const mapped = afterNodes.map((n) => {
-          const was = old.get(n.id);
-          const place = s.layout[n.id];
-          if (n.layer === "render" || !was || was.layer === "render" || !place) return n;
-          const spec = layoutSpecOf(n);
-          if (!spec || JSON.stringify(spec) !== JSON.stringify(layoutSpecOf(was))) return n; // the relation itself was edited
-          const r0 = boxPx(was.box, W, H);
-          const r1 = boxPx(n.box, W, H);
-          if (r0.x === r1.x && r0.y === r1.y && r0.w === r1.w && r0.h === r1.h) return n;
-          let out: Node = n;
-          const box: Box = { ...n.box };
-          const layout = (): Layout => ({ ...((out as Exclude<Node, RenderNode>).layout ?? {}) });
-          for (const axis of ["x", "y"] as const) {
-            const size = axis === "x" ? "w" : "h";
-            const moved = r1[axis] !== r0[axis];
-            const d = place.decided[axis];
-            if (d === "stack" && place.stack?.axis === axis && moved) {
-              const gap = gapForPosition(place.stack, r1[axis] - shift(place.stack.anchor, axis), u, round);
-              const stack = spec.stack!;
-              if (gap !== (stack.gap ?? 2)) {
-                const t = out as TypeNode;
-                if (out.layer === "type" && t.data.stack && !t.layout?.stack)
-                  out = { ...t, data: { ...t.data, stack: { ...t.data.stack, gap } } };
-                else out = { ...out, layout: { ...layout(), stack: { ...stack, gap } } } as Node;
-              }
-            } else if (d === "align" && place.align?.[axis] && moved) {
-              const al = place.align[axis]!;
-              const offset = offsetFor(edgeOf(r1, al.edge) - shift(al.anchor, axis), al.at, u, round);
-              const align = (spec.align ?? []).map((a) => (a.node === al.anchor && a.edge === al.edge ? { ...a, offset } : a));
-              out = { ...out, layout: { ...layout(), align } } as Node;
-            } else if (d === "pin") {
-              if (place.decided[size] === "pin") {
-                box[axis] = was.box[axis];
-                box[size] = was.box[size];
-              } else if (moved && place.pins) {
-                const edge = (axis === "x" ? ["left", "right", "cx"] : ["top", "bottom", "cy"]).find(
-                  (e) => place.pins![e as PinEdge] !== undefined,
-                ) as PinEdge | undefined;
-                const pin = edge && spec.pin?.[edge];
-                if (edge && pin) {
-                  const offset = offsetFor(pinnedEdgeValue(r1, edge), place.pins[edge]!, u, round);
-                  out = { ...out, layout: { ...layout(), pin: { ...spec.pin, [edge]: { ...pin, offset } } } } as Node;
-                }
-              }
-            }
-            if (place.decided[size] === "fit" && r1[size] !== r0[size]) box[size] = was.box[size];
-          }
-          // A flow group member: dragged along the flow it reorders when its center passes a
-          // neighbor's; across it, nothing (the flow puts it back). All members dragged together
-          // move the group: a pinned group's offsets change, an unpinned one simply moves.
-          if (place.group) {
-            const grp = place.group;
-            const axis = grp.axis;
-            const members = afterNodes.filter((m) => m.layer !== "render" && m.layout?.group === grp.name) as Exclude<Node, RenderNode>[];
-            const delta = { x: r1.x - r0.x, y: r1.y - r0.y };
-            const together =
-              members.length > 1 &&
-              members.every((m) => {
-                const a = old.get(m.id);
-                if (!a || a.layer === "render") return false;
-                const ra = boxPx(a.box, W, H);
-                const rb = boxPx(m.box, W, H);
-                return Math.abs(rb.x - ra.x - delta.x) < 0.01 && Math.abs(rb.y - ra.y - delta.y) < 0.01;
-              });
-            if (together) {
-              const gspec = after.groups?.[grp.name];
-              if (grp.pins && gspec?.pin) {
-                if (!groupPins.has(grp.name)) {
-                  const moved = { ...grp.box, x: grp.box.x + delta.x, y: grp.box.y + delta.y };
-                  const pin: Pins = { ...gspec.pin };
-                  for (const ax of ["x", "y"] as const) {
-                    if (!delta[ax]) continue;
-                    const edge = (ax === "x" ? ["left", "right", "cx"] : ["top", "bottom", "cy"]).find(
-                      (e) => grp.pins![e as PinEdge] !== undefined,
-                    ) as PinEdge | undefined;
-                    const pv = edge && pin[edge];
-                    if (edge && pv) pin[edge] = { ...pv, offset: offsetFor(pinnedEdgeValue(moved, edge), grp.pins[edge]!, u, round) };
-                  }
-                  groupPins.set(grp.name, pin);
-                }
-                box.x = was.box.x;
-                box.y = was.box.y;
-              }
-            } else if (delta.x || delta.y) {
-              const extent = (r: { w: number; h: number }) => (axis === "x" ? r.w : r.h);
-              const c0 = r0[axis] + extent(r0) / 2;
-              const c1 = r1[axis] + extent(r1) / 2;
-              const centerOf = (m: Exclude<Node, RenderNode>) => {
-                const r = s.layout[m.id]?.rect ?? boxPx(m.box, W, H);
-                return r[axis] + extent(r) / 2;
-              };
-              const others = members.filter((m) => m.id !== n.id && m.layer === n.layer);
-              const crossed =
-                c1 > c0 ? others.filter((m) => centerOf(m) < c1 && centerOf(m) > c0).pop() : others.filter((m) => centerOf(m) > c1 && centerOf(m) < c0)[0];
-              if (crossed) reorders.push([n.id, crossed.id]);
-              box.x = was.box.x;
-              box.y = was.box.y;
-            }
-          }
-          out = { ...out, box } as Node;
-          if (out === n) return n;
-          changed = true;
-          return out;
+        const r = followEdit(effectiveNodes(prev!, before), effectiveNodes(next, after), {
+          width: W,
+          height: H,
+          u: s.guide?.u ?? Math.max(4, Math.round(Math.min(W, H) / 135)),
+          round: s.snap ? 1 : 0,
+          placements: s.layout,
+          groups: after.groups ?? undefined,
         });
-        if (!changed && !reorders.length && !groupPins.size) return next;
-        const byIdOut = new Map(afterNodes.map((n, i) => [n.id, mapped[i]]));
-        let result = changed ? updateNodes(next, after.id, byIdOut.keys(), (n) => byIdOut.get(n.id) ?? n) : next;
-        for (const [id, over] of reorders) {
+        if (!r) return next;
+        let result = r.nodes.size ? updateNodes(next, after.id, r.nodes.keys(), (n) => r.nodes.get(n.id) ?? n) : next;
+        for (const [id, over] of r.reorders) {
           const sl = getSlide(result, after.id);
-          const layer = byIdOut.get(id)?.layer;
+          const layer = r.nodes.get(id)?.layer;
           const layerNodes = nodesOf(sl).filter((m) => m.layer === layer);
           const target = layerNodes.findIndex((m) => m.id === over);
           if (target >= 0 && layerNodes.some((m) => m.id === id)) result = reorderInLayer(result, after.id, id, target);
         }
-        if (groupPins.size)
+        if (r.groupPins.size)
           result = updateSlide(result, after.id, (sl) => {
             const groups = { ...(sl.groups ?? {}) };
-            for (const [name, pin] of groupPins) if (groups[name]) groups[name] = { ...groups[name], pin };
+            for (const [name, pin] of r.groupPins) if (groups[name]) groups[name] = { ...groups[name], pin };
             return { ...sl, groups };
           });
         return result;
@@ -650,7 +558,6 @@ export const useStudio = create<Studio>()(
           project: parsed,
           savedProject: parsed,
           savedJson: parsed ? JSON.stringify(parsed) : "",
-          designs: data.designs ?? {},
           hash: data.hash,
           fileHash: data.fileHash,
           guide: data.guide,
@@ -662,6 +569,7 @@ export const useStudio = create<Studio>()(
           locked: keepSession ? before.locked : {},
           clipboard: keepSession ? before.clipboard : null,
           report: keepSession ? before.report : null,
+          scenes: keepSession ? before.scenes : {},
           exportBlocked: null,
         });
         temporalApi.resume();
@@ -747,6 +655,7 @@ export const useStudio = create<Studio>()(
           fixSelectionAfterHistory();
         },
         setFitted: (sizes) => set({ fitted: Object.fromEntries(sizes) }),
+        setInk: (ink) => set({ ink: Object.fromEntries(ink) }),
         syncLayout: (placements) => {
           const s = get();
           set({ layout: Object.fromEntries(placements) });
@@ -786,6 +695,7 @@ export const useStudio = create<Studio>()(
           if (gestureBase) return;
           gestureBase = track(get());
           useStudio.temporal.getState().pause();
+          set({ gesturing: true });
         },
         endGesture: () => {
           const base = gestureBase;
@@ -795,12 +705,16 @@ export const useStudio = create<Studio>()(
           if (base && base.project !== get().project) {
             t.setState((h) => ({ pastStates: [...h.pastStates, base].slice(-HISTORY_LIMIT), futureStates: [] }));
           }
+          set({ gesturing: false });
+          sceneLoop.settled();
         },
         cancelGesture: () => {
           const base = gestureBase;
           gestureBase = null;
           if (base) set({ project: base.project });
           useStudio.temporal.getState().resume();
+          set({ gesturing: false });
+          sceneLoop.settled();
         },
 
         // ---- selection -------------------------------------------------------------------------
@@ -837,7 +751,6 @@ export const useStudio = create<Studio>()(
         },
         clearSelection: () => get().selectedIds.length && set({ selectedIds: [] }),
         setTransformMode: (transformMode) => set({ transformMode }),
-        setTransformSpace: (transformSpace) => set({ transformSpace }),
         toggleLock: (id) => set((s) => ({ locked: { ...s.locked, [id]: !s.locked[id] } })),
 
         // ---- view ------------------------------------------------------------------------------
@@ -914,19 +827,22 @@ export const useStudio = create<Studio>()(
             if (which === "pin" || which === "all") drop("pin");
             if (which === "align" || which === "all") drop("align");
             if (which === "fit" || which === "all") drop("fit");
-            if (which === "stack" || which === "all") {
-              drop("stack");
-              if (out.layer === "type" && out.data.stack) {
-                const data = { ...out.data };
-                delete data.stack;
-                out.data = data;
-              }
-            }
+            if (which === "stack" || which === "all") drop("stack");
             if (Object.keys(layout).length) out.layout = layout;
             else delete out.layout;
             return out;
           });
         },
+        attach: (id, relation) => {
+          const s = get();
+          const slide = slideOf();
+          if (!s.project || !slide) return;
+          const anchor = relation.kind === "stack" || relation.kind === "align" ? relation.node : null;
+          if (anchor && wouldLoop(id, anchor, slideNodes(s.project, slide)))
+            return notify("info", "That would make the two blocks hold each other in a circle.");
+          get().patchLayout([id], (l) => withRelation(l, relation));
+        },
+        detach: (id, relation) => get().patchLayout([id], (l) => withoutRelation(l, relation)),
         renameNode: (id, name) =>
           void get().editNodes([id], (n) => {
             const out = { ...n } as Node;
@@ -1083,11 +999,6 @@ export const useStudio = create<Studio>()(
             const out = { ...n } as Exclude<Node, RenderNode>;
             if (Object.keys(layout).length) out.layout = layout;
             else delete out.layout;
-            if (out.layer === "type" && out.data.stack) {
-              const data = { ...out.data };
-              delete data.stack;
-              out.data = data;
-            }
             return out;
           });
           p = pruneGroups(moveToMaster(p, slide.id, id), slide.id);
@@ -1254,23 +1165,10 @@ export const useStudio = create<Studio>()(
           }
           placeImage(project, asset.id, logo.width && logo.height ? logo.width / logo.height : undefined);
         },
-        addBackground: (designId) => {
-          const s = get();
-          if (!canEditDoc() || !s.project) return;
-          if (s.mode !== "ground") return notify("info", "Switch to Background (5) to add a background.");
-          const node: GroundNode = {
-            id: designId,
-            layer: "ground",
-            box: { x: 0, y: 0, w: 100, h: 100 },
-            data: { design: designId },
-          };
-          const r = addNode(s.project, s.activeSlideId, node);
-          commit(r.project, { selectedIds: [r.id] });
-        },
         addShape: (kind) => {
           const s = get();
           if (!canEditDoc() || !s.project) return;
-          if (s.mode !== "render") return notify("info", "Switch to 3D (4) to add a shape.");
+          if (s.mode !== "render") return notify("info", "Switch to Scene (4) to add a shape.");
           const p = s.project;
           const objIds = new Set((p.objects ?? []).map((o) => o.id));
           const id = freshId(kind, objIds);
@@ -1375,6 +1273,33 @@ export const useStudio = create<Studio>()(
           commit({ ...s.project, lighting, slides });
           notify("success", "Lighting is now the project default for every slide.");
         },
+        patchBackdrop: (patch, remove = []) => {
+          const s = get();
+          if (!canEditDoc(true) || !s.project) return;
+          commit(
+            updateSlide(s.project, s.activeSlideId, (sl) => {
+              const backdrop = { ...(sl.backdrop ?? {}), ...patch } as Record<string, unknown>;
+              for (const k of remove) delete backdrop[k];
+              for (const k of Object.keys(backdrop)) if (backdrop[k] === undefined) delete backdrop[k];
+              const out = { ...sl, backdrop } as Slide;
+              if (!Object.keys(backdrop).length) delete out.backdrop;
+              return out;
+            }),
+          );
+        },
+        useBackdropForAll: () => {
+          const s = get();
+          if (!canEditDoc() || !s.project) return;
+          const backdrop = effectiveBackdrop(s.project, slideOf());
+          const slides = s.project.slides.map((sl) => {
+            if (!sl.backdrop) return sl;
+            const out = { ...sl };
+            delete out.backdrop;
+            return out;
+          }) as Project["slides"];
+          commit({ ...s.project, backdrop, slides });
+          notify("success", "This backdrop is now the project's, on every slide.");
+        },
 
         // ---- project-level ---------------------------------------------------------------------
         editProject: (fn) => {
@@ -1384,7 +1309,6 @@ export const useStudio = create<Studio>()(
           return true;
         },
         setFormat: (fmt) => void get().editProject((p) => ({ ...p, format: fmt })),
-        setLayerOrder: (order) => void get().editProject((p) => ({ ...p, layerOrder: order })),
 
         addSlide: () => {
           const s = get();
@@ -1589,6 +1513,10 @@ export const useStudio = create<Studio>()(
             project: (d) => {
               if (d.root !== get().root) void applyLoaded("switch");
             },
+            scene: (d) => {
+              const st = get().scenes[d.slideId];
+              if (d.quality === "final" && st?.rendering === "final") patchScene(d.slideId, { progress: d.progress });
+            },
           }),
       };
 
@@ -1608,6 +1536,20 @@ export const useStudio = create<Studio>()(
     },
   ),
 );
+
+function patchScene(slideId: string, patch: Partial<SceneState>) {
+  useStudio.setState((s) => ({ scenes: { ...s.scenes, [slideId]: { ...(s.scenes[slideId] ?? emptyScene()), ...patch } } }));
+}
+
+/** The scene loop: renders the active slide's scene as the document changes (store/scene.ts). */
+const sceneLoop = createSceneLoop({
+  get: () => useStudio.getState(),
+  patch: patchScene,
+  render: (body) => server.scene(body),
+});
+useStudio.subscribe((s, prev) => {
+  if (s.project !== prev.project || s.activeSlideId !== prev.activeSlideId) sceneLoop.update();
+});
 
 /** Convenience: the active slide. */
 export const useActiveSlide = () => useStudio((s) => getSlide(s.project, s.activeSlideId));

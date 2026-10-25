@@ -3,7 +3,7 @@ import type { Lighting } from "@xds/protocol";
 import { api } from "../api";
 import { SHAPES, SHAPE_LABELS } from "../stage/shapes";
 import { useStudio } from "../store";
-import { addStarterBackground, applyLayout } from "./commands";
+import { applyLayout } from "./commands";
 
 interface Command {
   id: string;
@@ -44,8 +44,7 @@ function baseCommands(): Command[] {
     { id: "mode-present", label: "Switch to Present", hint: "1", run: () => st.setMode("present") },
     { id: "mode-type", label: "Switch to Text", hint: "2", run: () => st.setMode("type") },
     { id: "mode-image", label: "Switch to 2D", hint: "3", run: () => st.setMode("image") },
-    { id: "mode-render", label: "Switch to 3D", hint: "4", run: () => st.setMode("render") },
-    { id: "mode-ground", label: "Switch to Background", hint: "5", run: () => st.setMode("ground") },
+    { id: "mode-render", label: "Switch to Scene", hint: "4", run: () => st.setMode("render") },
     {
       id: "look",
       label: "Apply lighting look…",
@@ -93,38 +92,26 @@ function baseCommands(): Command[] {
           run: () => {},
           sub: () => [
             { id: `layout-${l.id}-fill`, label: "Fill this slide", hint: "re-place its text by level, keep the words", run: () => applyLayout(l.id, "fill") },
-            { id: `layout-${l.id}-replace`, label: "Replace this slide's text and 2D", hint: "the background and 3D stay", run: () => applyLayout(l.id, "replace") },
+            { id: `layout-${l.id}-replace`, label: "Replace this slide's text and 2D", hint: "the scene stays", run: () => applyLayout(l.id, "replace") },
             { id: `layout-${l.id}-new`, label: "New slide after this one", run: () => applyLayout(l.id, "new") },
           ],
         }));
       },
     },
     {
-      id: "design",
-      label: "Add background design…",
+      id: "backdrop",
+      label: "Set this slide's backdrop…",
       run: () => {},
-      sub: async () => {
-        const s = useStudio.getState();
-        const own = Object.keys(s.designs).map((id) => ({
-          id: `design-${id}`,
-          label: id,
-          hint: "project design",
-          run: () => {
-            useStudio.getState().setMode("ground");
-            useStudio.getState().addBackground(id);
-          },
-        }));
-        let starters: string[] = [];
-        try {
-          starters = (await api.starters()).designs;
-        } catch {
-          /* offline */
-        }
-        return [
-          ...own,
-          ...starters.map((name) => ({ id: `starter-${name}`, label: name, hint: "starter", run: () => void addStarterBackground(name) })),
-        ];
-      },
+      sub: () => [
+        { id: "backdrop-solid", label: "Solid", hint: "a flat color, exact to the hex", run: () => useStudio.getState().patchBackdrop({ kind: "solid" }) },
+        { id: "backdrop-sweep", label: "Sweep", hint: "a lit studio paper roll", run: () => useStudio.getState().patchBackdrop({ kind: "sweep" }) },
+        ...(p?.brand.colors ?? []).map((c) => ({
+          id: `backdrop-color-${c.name}`,
+          label: `Color: ${c.name}`,
+          hint: c.hex,
+          run: () => useStudio.getState().patchBackdrop({ color: c.name }),
+        })),
+      ],
     },
   ];
   p?.slides.forEach((s, i) =>

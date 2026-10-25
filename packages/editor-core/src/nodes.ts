@@ -6,7 +6,6 @@
 import { orientationOf, resolveVariants, writeNode } from "./variants";
 import type {
   Box,
-  GroundNode,
   Layer,
   Node,
   Pose,
@@ -338,11 +337,6 @@ export function cloneNodes(nodes: Node[], taken: Set<string>, onSlide: Set<strin
       }
       return out;
     };
-    if (copy.layer === "type" && copy.data.stack) {
-      const stack = remapStack(copy.data.stack);
-      if (stack) copy.data.stack = stack;
-      else delete copy.data.stack;
-    }
     if (copy.layer !== "render" && copy.layout) {
       const layout = { ...copy.layout };
       if (layout.stack) {
@@ -509,39 +503,15 @@ export function setRenderPose(project: Project, slideId: string, nodeId: string,
 
 // --- slides --------------------------------------------------------------------------------
 
-/**
- * A ground node that paints the whole canvas: visible, unrotated, opaque, box 0–100 %. There is
- * no page color under the layers, so every slide needs one at the back (`UNCOVERED_CANVAS`).
- */
-export function coversCanvas(n: Node): n is GroundNode {
-  if (n.layer !== "ground" || n.hidden) return false;
-  const b = n.box;
-  const e = 1e-6;
-  return b.x <= e && b.y <= e && b.x + b.w >= 100 - e && b.y + b.h >= 100 - e && (b.rotation ?? 0) % 360 === 0 && (b.opacity ?? 1) >= 1;
-}
-
-/** The slide's back full-canvas background node, if any (its own, not a master's). */
-export function slideBackground(slide: Slide): GroundNode | undefined {
-  return (slide.nodes ?? []).find(coversCanvas);
-}
-
-/** The background a slide shows: a master's full-canvas ground node, else its own. */
-export function effectiveBackground(project: Project, slide: Slide): GroundNode | undefined {
-  return masterNodesFor(project, slide).find(coversCanvas) ?? slideBackground(slide);
-}
-
 export function addSlide(project: Project, afterId?: string): { project: Project; id: string } {
   const taken = new Set(project.slides.map((s) => s.id));
   let n = project.slides.length + 1;
   let id = `s${n}`;
   while (taken.has(id)) id = `s${++n}`;
   const ref = project.slides.find((s) => s.id === afterId) ?? project.slides[project.slides.length - 1];
-  // The new slide starts with the same full-canvas background as the one it follows, unless a
-  // master background already covers every slide.
-  const nodeIds = allNodeIds(project);
-  const back = ref && !masterNodes(project).some(coversCanvas) ? slideBackground(ref) : undefined;
-  const nodes: Node[] = back ? [{ ...back, id: freshId(`${id}-background`, nodeIds), name: back.name || "Background" }] : [];
-  const slide: Slide = { id, name: `Slide ${project.slides.length + 1}`, nodes };
+  // The new slide stands in front of the same backdrop as the one it follows.
+  const slide: Slide = { id, name: `Slide ${project.slides.length + 1}`, nodes: [] };
+  if (ref?.backdrop) slide.backdrop = structuredClone(ref.backdrop);
   const at = afterId ? project.slides.findIndex((s) => s.id === afterId) + 1 : project.slides.length;
   const slides = [...project.slides];
   slides.splice(at <= 0 ? slides.length : at, 0, slide);

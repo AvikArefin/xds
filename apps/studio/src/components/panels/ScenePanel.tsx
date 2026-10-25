@@ -73,7 +73,7 @@ export function ScenePanel() {
         <input
           ref={fileRef}
           type="file"
-          accept=".glb,.gltf,.dae,model/gltf-binary,model/gltf+json"
+          accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -145,7 +145,7 @@ export function ScenePanel() {
             ))
           }
         </Menu>
-        <div className="muted small">Drag in the viewport: left orbit · right pan · scroll size · L+drag light.</div>
+        <div className="muted small">Drag an object to move it; drag the canvas: left orbit · right pan · scroll size · L+drag light.</div>
       </div>
     </div>
   );

@@ -1,12 +1,14 @@
 /**
- * /render?slide=<id>: the headless render page that xds/browser.py drives (CONTRACTS.md).
- * Draws <SlideStage> bare at exactly format.width × format.height CSS px at the page origin, on
- * a transparent page, and exposes `window.xds` (ready, error, waiting, measure, showLayers).
- * `&layers=type` mounts only those layers (`xds measure`: text layout without 3D or backgrounds).
+ * /render?slide=<id>: the headless render page that xds/browser.py drives. Draws <SlideStage>
+ * bare at exactly format.width × format.height CSS px at the page origin, on a transparent page,
+ * and exposes `window.xds` (ready, error, waiting, measure, showLayers). The slide's scene is the
+ * final render the server already made (`POST /api/scene`, from cache/scene/).
+ * `&layers=type` mounts only those layers (`xds measure`: text layout without the scene).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Layer, Project, SlideMeasure } from "@xds/protocol";
+import type { Layer, Project, SceneMeta, SlideMeasure } from "@xds/protocol";
+import { LAYERS } from "@xds/protocol";
 import { api } from "../api";
 import { SlideStage, type StageHandle, type StageStatus } from "../stage/SlideStage";
 import type { ProjectResponse } from "../types";
@@ -17,7 +19,8 @@ export interface XdsRenderApi {
   error: string | null;
   waiting(): string[];
   measure(): Promise<SlideMeasure>;
-  showLayers(layers: Layer[], opts: { background: boolean; shadows: boolean }): Promise<void>;
+  /** Show only these layers ("render" is the scene: backdrop and 3D). */
+  showLayers(layers: Layer[]): Promise<void>;
 }
 
 declare global {
@@ -25,8 +28,6 @@ declare global {
     xds: XdsRenderApi;
   }
 }
-
-const ALL: Layer[] = ["ground", "render", "image", "type"];
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 async function frames(n: number) {
@@ -38,17 +39,15 @@ export default function RenderPage() {
   const slideId = params.get("slide") ?? "";
   const [mountLayers] = useState<Layer[] | undefined>(() => {
     const only = params.get("layers");
-    return only ? (only.split(",").filter((l) => (ALL as string[]).includes(l)) as Layer[]) : undefined;
+    return only ? (only.split(",").filter((l) => (LAYERS as string[]).includes(l)) as Layer[]) : undefined;
   });
   const [data, setData] = useState<ProjectResponse | null>(null);
-  const [view, setView] = useState<{ layers: Layer[]; background: boolean; shadows: boolean }>({
-    layers: ALL,
-    background: true,
-    shadows: true,
-  });
+  const [scene, setScene] = useState<{ url: string | null; meta: SceneMeta } | null>(null);
+  const [layers, setLayers] = useState<Layer[]>(LAYERS);
   const handleRef = useRef<StageHandle | null>(null);
   const statusRef = useRef<StageStatus | null>(null);
   const readyTimer = useRef(0);
+  const withScene = !mountLayers || mountLayers.includes("render");
 
   // window.xds exists from the first script run, so Python can always ask what's pending.
   if (!window.xds) {
@@ -90,11 +89,21 @@ export default function RenderPage() {
           return;
         }
         setData(r);
+        if (!withScene) return;
+        api
+          .scene({ slideId, quality: "final" })
+          .then((res) => {
+            if (res.superseded) window.xds.error = "the scene render was superseded";
+            else setScene({ url: res.url, meta: res.meta });
+          })
+          .catch((e: Error) => {
+            window.xds.error = `the scene did not render: ${e.message}`;
+          });
       })
       .catch((e: Error) => {
         window.xds.error = `could not load the project: ${e.message}`;
       });
-  }, [slideId]);
+  }, [slideId, withScene]);
 
   const project = data?.project as Project | undefined;
 
@@ -105,7 +114,7 @@ export default function RenderPage() {
       return;
     }
     if (window.xds.ready || !s.ready) return;
-    // ready = nothing pending, then two more rendered frames (and still nothing pending)
+    // ready = nothing pending, then two more frames (and still nothing pending)
     const token = ++readyTimer.current;
     frames(2).then(() => {
       if (token !== readyTimer.current) return;
@@ -118,32 +127,30 @@ export default function RenderPage() {
     if (!project) return;
     window.xds.waiting = () => {
       const s = statusRef.current;
-      return s ? s.waiting : ["slide stage"];
+      return withScene && !scene ? ["scene: rendering"] : s ? s.waiting : ["slide stage"];
     };
     window.xds.measure = async () => {
       const h = handleRef.current;
       if (!h) throw new Error("the slide is not mounted");
-      return measure(h, project, slideId);
+      return measure(h, project, slideId, scene?.meta ?? null);
     };
-    window.xds.showLayers = async (layers, opts) => {
-      flushSync(() => setView({ layers: [...layers], background: !!opts.background, shadows: !!opts.shadows }));
-      await frames(3); // R3F draws the change on the next frame; two more to be safe
+    window.xds.showLayers = async (ls) => {
+      flushSync(() => setLayers([...ls]));
+      await frames(2);
     };
-  }, [project, slideId]);
+  }, [project, slideId, scene, withScene]);
 
-  if (!project || !data) return null;
+  if (!project || !data || (withScene && !scene)) return null;
   return (
     <SlideStage
       project={project}
-      designs={data.designs}
       slideId={slideId}
       hash={data.hash}
       guide={data.guide}
+      sceneUrl={scene?.url ?? null}
       mode="render"
-      visibleLayers={view.layers}
+      visibleLayers={layers}
       mountLayers={mountLayers}
-      showBackground={view.background}
-      showShadows={view.shadows}
       onStatus={onStatus}
       handleRef={handleRef}
     />

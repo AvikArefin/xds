@@ -386,3 +386,187 @@
   height: 19px;
   background: var(--accent);
 }
+
+/* --- Scene mode: objects picked by the hulls Blender reports (Overlay3D) --- */
+.overlay.scene-interact {
+  cursor: grab;
+}
+.overlay.scene-interact:active {
+  cursor: grabbing;
+}
+.scene-outlines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.scene-outlines path {
+  fill: none;
+  stroke-linejoin: round;
+}
+.scene-outlines .obj-hover {
+  stroke: rgba(76, 154, 255, 0.6);
+  stroke-width: 1;
+}
+.scene-outlines .obj-selected {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.scene-outlines .obj-selected.locked {
+  stroke: var(--text-muted);
+  stroke-dasharray: 4 3;
+}
+/* the drag's immediate feedback, while the preview renders */
+.scene-outlines .obj-ghost {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  fill: rgba(76, 154, 255, 0.08);
+}
+.obj-label {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* what the scene picture is: final, preview, older, rendering, failed */
+.scene-status {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 60%;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(20, 21, 24, 0.85);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-status.quiet {
+  color: var(--text-muted);
+}
+.scene-status.stale {
+  border-color: rgba(245, 165, 36, 0.45);
+}
+.scene-status.sev-error {
+  color: var(--error);
+  border-color: rgba(255, 92, 92, 0.5);
+  white-space: normal;
+}
+.scene-progress {
+  display: inline-block;
+  width: 60px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+.scene-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+.icon.spin {
+  animation: xds-spin 1s linear infinite;
+}
+@keyframes xds-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- attaching: the selected block's edge knobs, the connector, relation chips --- */
+.knob {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  pointer-events: auto;
+  cursor: crosshair;
+  box-shadow: 0 0 0 2px rgba(13, 14, 16, 0.6);
+}
+.knob:hover {
+  background: var(--accent);
+}
+.overlay.connect .connect-wire {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.overlay.connect .connect-target {
+  fill: rgba(76, 154, 255, 0.12);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.overlay.connect .connect-line-target {
+  stroke: var(--ok);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.connect-label,
+.entered-tag {
+  position: absolute;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.entered-tag {
+  background: rgba(20, 21, 24, 0.85);
+  border: 1px dashed var(--accent);
+  color: var(--text-dim);
+}
+.rel-chip {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 6px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font: 10px var(--mono);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.rel-chip button {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+}
+.rel-chip button:hover {
+  background: var(--accent);
+  color: #fff;
+}

@@ -1,4 +1,4 @@
-import type { GroundNode, ImageNode, RenderNode, TypeNode } from "@xds/protocol";
+import type { ImageNode, RenderNode, TypeNode } from "@xds/protocol";
 import { LAYER_LABELS } from "@xds/protocol";
 import { nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
 import { TextField } from "../ui";
@@ -6,7 +6,7 @@ import { BrandInspector } from "./BrandInspector";
 import { GroupInspector } from "./GroupInspector";
 import { LayoutInspector } from "./LayoutInspector";
 import { MasterInspector } from "./MasterInspector";
-import { GroundInspector, ImageInspector, ShapeInspector, TransformInspector, TypeInspector } from "./NodeInspectors";
+import { ImageInspector, ShapeInspector, TransformInspector, TypeInspector } from "./NodeInspectors";
 import { SceneInspector } from "./SceneInspector";
 import { TreatmentsInspector } from "./TreatmentsInspector";
 import { VariantInspector } from "./VariantInspector";
@@ -50,7 +50,7 @@ export function Inspector() {
         </div>
       );
     else {
-      const boxNodes = nodes as (TypeNode | ImageNode | GroundNode)[];
+      const boxNodes = nodes as (TypeNode | ImageNode)[];
       const groupName = boxNodes.every((n) => n.layout?.group && n.layout.group === boxNodes[0].layout?.group) ? boxNodes[0].layout?.group : undefined;
       const group = groupName ? slide?.groups?.[groupName] : undefined;
       const members = groupName ? slideNodes(project, slide).filter((n) => n.layer !== "render" && n.layout?.group === groupName).length : 0;
@@ -66,7 +66,6 @@ export function Inspector() {
           {mode === "type" && <TreatmentsInspector nodes={nodes as TypeNode[]} />}
           {mode === "image" && <ImageInspector nodes={nodes as ImageNode[]} />}
           {mode === "image" && <ShapeInspector nodes={nodes as ImageNode[]} />}
-          {mode === "ground" && <GroundInspector nodes={nodes as GroundNode[]} />}
         </div>
       );
     }

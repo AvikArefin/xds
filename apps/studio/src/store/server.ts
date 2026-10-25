@@ -16,8 +16,7 @@ export const server = {
   audit: api.audit,
   exportSlides: api.export,
   exports: api.exports,
-  starters: api.starters,
-  addDesign: api.addDesign,
+  scene: api.scene,
   importModel: api.importModel,
   fetchFonts: api.fetchFonts,
 };
@@ -26,6 +25,7 @@ export interface ServerEvents {
   changed?: (d: { hash: string; fileHash: string }) => void;
   progress?: (d: { job: string; line: string }) => void;
   project?: (d: { root: string }) => void;
+  scene?: (d: { slideId: string; quality: "preview" | "final"; key: string; progress: number }) => void;
 }
 
 /** Subscribe to `/api/events` (SSE). Returns an unsubscribe function. */
@@ -35,5 +35,6 @@ export function subscribeEvents(h: ServerEvents): () => void {
     if (e.type === "changed") h.changed?.(e);
     else if (e.type === "progress") h.progress?.(e);
     else if (e.type === "project") h.project?.(e);
+    else if (e.type === "scene") h.scene?.(e);
   });
 }

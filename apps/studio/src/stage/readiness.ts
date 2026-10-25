@@ -1,6 +1,6 @@
 /**
  * Readiness tracking for a slide: every part that loads or settles asynchronously (fonts,
- * images, models, screens, the environment, shadows, framing, grounds) registers a pending
+ * images, the scene image) registers a pending
  * item with a human label while it is not done. The render page's `window.xds.waiting()`
  * lists the labels; `ready` means nothing is pending.
  */

@@ -11,15 +11,14 @@ import type {
   Slide,
   TypeNode,
 } from "@xds/protocol";
-import { DEFAULT_LAYER_ORDER, isShape } from "@xds/protocol";
-import { effectiveNodes, effectiveSize } from "@xds/editor-core";
+import { LAYERS, isShape } from "@xds/protocol";
+import { colorHexOf, effectiveBackdrop, effectiveNodes, effectiveSize } from "@xds/editor-core";
 import type { GuideJson, Level } from "./types";
 
 export const LIGHTING_DEFAULTS: Required<Omit<Lighting, "tint">> & { tint?: string } = {
   look: "softbox",
   angle: 35,
   elevation: 30,
-  shadow: "contact",
   brightness: 0,
 };
 
@@ -33,8 +32,14 @@ export const FRAME_DEFAULTS: Required<FrameCamera> = {
   fov: 30,
 };
 
-export function layerOrder(p: Project): Layer[] {
-  return (p.layerOrder as Layer[] | undefined) ?? DEFAULT_LAYER_ORDER;
+/** The layers back to front (fixed: the scene, then 2D, then type). */
+export function layerOrder(): Layer[] {
+  return LAYERS;
+}
+
+/** The slide's backdrop color, `#rrggbb` (a sweep's wall color), or null for an unknown token. */
+export function backdropHex(p: Project, slide: Slide | null): string | null {
+  return colorHexOf(p, effectiveBackdrop(p, slide).color);
 }
 
 export function getSlide(p: Project | null, id: string | null | undefined): Slide | null {
@@ -60,7 +65,6 @@ export function nodeLabel(n: Node, p?: Project | null): string {
     const obj = p?.objects?.find((o) => o.id === (n as RenderNode).data.object);
     return obj?.name ?? n.id;
   }
-  if (n.layer === "ground") return n.data.design;
   return isShape(n.data) ? n.data.shape : n.data.asset;
 }
 

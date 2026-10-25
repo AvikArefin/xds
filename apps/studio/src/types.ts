@@ -1,5 +1,5 @@
 /** Response shapes of the local HTTP API (xds/api.py). The project schema itself is @xds/protocol. */
-import type { AuditReport, Box, DesignManifest, ExportRecord, Finding, Format, Project } from "@xds/protocol";
+import type { AuditReport, Box, ExportRecord, Finding, Format, Project } from "@xds/protocol";
 
 export type Level = "expressive" | "display" | "headline" | "subhead" | "body" | "caption";
 
@@ -49,13 +49,6 @@ export interface Guide {
   };
 }
 
-export interface DesignInfo {
-  id: string;
-  svg: string;
-  manifest: DesignManifest | null;
-  error?: string;
-}
-
 export interface ProjectCheck {
   ok: boolean;
   findings: Finding[];
@@ -66,7 +59,6 @@ export interface ProjectResponse {
   root: string;
   /** Raw project.json; may be invalid (then `readOnly` is true and `check` says why). */
   project: unknown;
-  designs: Record<string, DesignInfo>;
   hash: string;
   fileHash: string;
   check: ProjectCheck;
@@ -159,5 +151,6 @@ export type ServerEvent =
   | { type: "changed"; hash: string; fileHash: string }
   | { type: "progress"; job: string; line: string }
   | { type: "project"; root: string }
+  | { type: "scene"; slideId: string; quality: "preview" | "final"; key: string; progress: number }
   | { type: "open" }
   | { type: "error" };

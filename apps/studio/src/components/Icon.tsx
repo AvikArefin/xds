@@ -47,6 +47,14 @@ import {
   X,
   ExternalLink,
   Copy,
+  Columns3,
+  Group,
+  Link,
+  LoaderCircle,
+  Pin,
+  Rows3,
+  Ungroup,
+  Unlink,
 } from "lucide-static";
 
 const ICONS = {
@@ -98,6 +106,14 @@ const ICONS = {
   x: X,
   external: ExternalLink,
   copy: Copy,
+  columns: Columns3,
+  rows: Rows3,
+  group: Group,
+  ungroup: Ungroup,
+  link: Link,
+  unlink: Unlink,
+  pin: Pin,
+  loader: LoaderCircle,
 } as const;
 
 export type IconName = keyof typeof ICONS;

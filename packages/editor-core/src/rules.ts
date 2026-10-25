@@ -18,7 +18,7 @@ export type Severity = "error" | "warn" | "info";
 export interface LiveNode {
   id: string;
   name?: string;
-  layer: "ground" | "image" | "type" | "render";
+  layer: "image" | "type" | "render";
   /** The resolved box, px (the subject's bounds for a render node, when known). */
   rect: Rect;
   /** A text block's ink line rects and their text, px. */
@@ -717,7 +717,7 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
       if (count <= s.t.blocks) return [];
       return [
         {
-          nodes: s.nodes.filter((n) => n.layer !== "ground").map((n) => n.id),
+          nodes: s.nodes.map((n) => n.id),
           message: `The slide has ${count} visible blocks.`,
           fix: `Remove or merge ${count - s.t.blocks} blocks (set hidden, or combine text into one node)`,
         },

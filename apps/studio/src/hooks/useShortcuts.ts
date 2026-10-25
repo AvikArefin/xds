@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { useStudio, type Mode } from "../store";
 
-const MODE_KEYS: Record<string, Mode> = { "1": "present", "2": "type", "3": "image", "4": "render", "5": "ground" };
+const MODE_KEYS: Record<string, Mode> = { "1": "present", "2": "type", "3": "image", "4": "render" };
 
 export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -127,9 +127,10 @@ export function useShortcuts() {
         e.preventDefault();
         st.toggleGuides();
       } else if (st.mode === "render" && !e.shiftKey) {
-        if (key === "w") st.setTransformMode("translate");
-        else if (key === "e") st.setTransformMode("rotate");
-        else if (key === "r") st.setTransformMode("scale");
+        // what dragging an object does: Move, Turn (rotate), Size
+        if (key === "m") st.setTransformMode("translate");
+        else if (key === "r") st.setTransformMode("rotate");
+        else if (key === "s") st.setTransformMode("scale");
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {

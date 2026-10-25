@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
-import type { Layer, Node } from "@xds/protocol";
+import { useState } from "react";
+import type { Layer, Node, Project } from "@xds/protocol";
 import { LAYER_LABELS } from "@xds/protocol";
 import { api, type LibraryLogo } from "../../api";
-import { hasVariant, isMasterNode, orientationOf } from "@xds/editor-core";
+import { hasVariant, isMasterNode, orientationOf, relationLabel, relationsOf } from "@xds/editor-core";
 import { nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
 import { SHAPES, SHAPE_LABELS, ShapePreview } from "../../stage/shapes";
-import { addStarterBackground } from "../commands";
 import { Icon } from "../Icon";
 import { IconButton, ListRow, Menu, MenuItem } from "../ui";
 
@@ -18,6 +17,8 @@ export function NodeRow({
   draggable,
   onDrop,
   tags,
+  nested,
+  relations,
 }: {
   node: Node;
   selected: boolean;
@@ -26,29 +27,35 @@ export function NodeRow({
   extra?: React.ReactNode;
   draggable?: boolean;
   onDrop?: (fromId: string) => void;
-  /** Small muted words after the name: a flow group's name, "master". */
+  /** Small muted words after the name: "master", an orientation override. */
   tags?: string[];
+  /** Listed under its group's row. */
+  nested?: boolean;
+  /** What holds the block, for the link icon's tooltip; empty: nothing. */
+  relations?: string;
 }) {
   const project = useStudio((s) => s.project);
   const readOnly = useStudio((s) => s.readOnly);
   const { toggleHidden, toggleLock } = useStudio.getState();
   return (
     <ListRow
+      className={nested ? "nested" : undefined}
       label={
-        tags?.length ? (
-          <>
-            {nodeLabel(node, project)}
-            {tags.map((t) => (
-              <span key={t} className="row-tag">
-                {t}
-              </span>
-            ))}
-          </>
-        ) : (
-          nodeLabel(node, project)
-        )
+        <>
+          {nodeLabel(node, project)}
+          {relations ? (
+            <span className="row-link" title={relations}>
+              <Icon name="link" size={11} />
+            </span>
+          ) : null}
+          {tags?.map((t) => (
+            <span key={t} className="row-tag">
+              {t}
+            </span>
+          ))}
+        </>
       }
-      title={node.id}
+      title={relations ? `${node.id} · ${relations}` : node.id}
       selected={selected}
       hidden={!!node.hidden}
       dragType={draggable ? "text/x-xds-node" : undefined}
@@ -87,16 +94,10 @@ export function NodeRow({
 
 function AddMenu({ layer }: { layer: Layer }) {
   const project = useStudio((s) => s.project)!;
-  const designs = useStudio((s) => s.designs);
   const readOnly = useStudio((s) => s.readOnly);
-  const { addText, addImage, addLibraryLogo, addBackground, addShapeNode, setMode } = useStudio.getState();
+  const { addText, addImage, addLibraryLogo, addShapeNode, setMode } = useStudio.getState();
   const [logos, setLogos] = useState<LibraryLogo[] | null>(null);
-  const [starters, setStarters] = useState<string[] | null>(null);
-  const [showStarters, setShowStarters] = useState(false);
   const [showShapes, setShowShapes] = useState(false);
-  useEffect(() => {
-    if (showStarters && !starters) api.starters().then((r) => setStarters(r.designs)).catch(() => setStarters([]));
-  }, [showStarters, starters]);
 
   if (layer === "type") {
     const roles = Object.entries(project.brand.typography ?? {});
@@ -220,68 +221,54 @@ function AddMenu({ layer }: { layer: Layer }) {
       </Menu>
     );
   }
-  // ground
-  const ids = Object.keys(designs);
-  return (
-    <Menu
-      trigger={(toggle) => (
-        <button type="button" className="btn small block" disabled={readOnly} onClick={toggle}>
-          <Icon name="plus" size={12} /> New background…
-        </button>
-      )}
-    >
-      {(close) => (
-        <>
-          {ids.map((id) => (
-            <MenuItem
-              key={id}
-              hint={designs[id].error ? "error" : designs[id].manifest?.name}
-              onClick={() => {
-                addBackground(id);
-                close();
-              }}
-            >
-              {id}
-            </MenuItem>
-          ))}
-          {!ids.length && <div className="menu-note">No designs in this project yet.</div>}
-          <div className="menu-sep" />
-          {!showStarters ? (
-            <MenuItem onClick={() => setShowStarters(true)}>From starters…</MenuItem>
-          ) : (
-            <>
-              <div className="menu-label">Starters (copied into designs/)</div>
-              {starters === null && <div className="menu-note">Loading…</div>}
-              {starters?.map((s) => (
-                <MenuItem
-                  key={s}
-                  onClick={() => {
-                    close();
-                    void addStarterBackground(s);
-                  }}
-                >
-                  {s}
-                </MenuItem>
-              ))}
-            </>
-          )}
-        </>
-      )}
-    </Menu>
-  );
+  return null;
 }
 
-/** The current layer's nodes on the active slide, front → back. */
+/** What holds a block, as one line for a tooltip ("2u below Headline · Left on the margin"). */
+function relationsTitle(node: Node, nodes: Node[], project: Project): string {
+  const name = (id: string) => {
+    const n = nodes.find((x) => x.id === id);
+    return n ? nodeLabel(n, project) : id;
+  };
+  return relationsOf(node)
+    .filter((r) => r.kind !== "group")
+    .map((r) => relationLabel(r, name))
+    .join(" · ");
+}
+
+type Row = { kind: "node"; node: Node; inGroup?: string } | { kind: "group"; name: string; members: Node[] };
+
+/**
+ * The current layer's nodes on the active slide, front → back. A flow group's members are listed
+ * together under the group's row (at the place of its front member): click the row to select
+ * the group, fold it, or ungroup it.
+ */
 export function LayerList({ layer }: { layer: Layer }) {
   const slide = useActiveSlide();
   const selectedIds = useStudio((s) => s.selectedIds);
   const locked = useStudio((s) => s.locked);
   const readOnly = useStudio((s) => s.readOnly);
   const project = useStudio((s) => s.project)!;
-  const { select, reorder, deleteSelection } = useStudio.getState();
-  const all = slideNodes(project, slide).filter((n) => n.layer === layer);
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const { select, reorder, deleteSelection, ungroup } = useStudio.getState();
+  const everything = slideNodes(project, slide);
+  const all = everything.filter((n) => n.layer === layer);
   const own = all.filter((n) => !isMasterNode(project, n.id));
   const frontToBack = [...all].reverse();
+  const groups = slide?.groups ?? {};
+
+  const rows: Row[] = [];
+  const placed = new Set<string>();
+  for (const n of frontToBack) {
+    const g = n.layer !== "render" ? n.layout?.group : undefined;
+    if (g && groups[g]) {
+      if (placed.has(g)) continue;
+      placed.add(g);
+      const members = frontToBack.filter((m) => m.layer !== "render" && m.layout?.group === g);
+      rows.push({ kind: "group", name: g, members });
+      if (!folded[g]) for (const m of members) rows.push({ kind: "node", node: m, inGroup: g });
+    } else rows.push({ kind: "node", node: n });
+  }
 
   return (
     <div className="side-panel">
@@ -290,30 +277,75 @@ export function LayerList({ layer }: { layer: Layer }) {
         <span className="muted small">{all.length} on this slide</span>
       </div>
       <ul className="node-list">
-        {frontToBack.map((n) => {
+        {rows.map((row) => {
+          if (row.kind === "group") {
+            const g = groups[row.name];
+            const ids = row.members.map((m) => m.id);
+            const whole = ids.length > 0 && ids.every((id) => selectedIds.includes(id));
+            return (
+              <ListRow
+                key={`group:${row.name}`}
+                className="group-row"
+                label={
+                  <>
+                    <button
+                      type="button"
+                      className="fold"
+                      title={folded[row.name] ? "Show the members" : "Fold"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFolded((f) => ({ ...f, [row.name]: !f[row.name] }));
+                      }}
+                    >
+                      <Icon name={folded[row.name] ? "chevronRight" : "chevronDown"} size={11} />
+                    </button>
+                    <Icon name={g?.direction === "row" ? "columns" : "rows"} size={12} />
+                    <span>{row.name}</span>
+                    <span className="row-tag">{g?.direction ?? "column"} · {row.members.length}</span>
+                  </>
+                }
+                title="A flow group: its members are laid out in order. Click to select the group."
+                selected={whole}
+                onClick={(e) => select(ids, e.shiftKey || e.metaKey ? { additive: true } : {})}
+                actions={
+                  !readOnly ? (
+                    <IconButton
+                      icon="ungroup"
+                      title="Ungroup (⇧⌘G): the members stay where the flow left them"
+                      size={12}
+                      onClick={(e) => (e.stopPropagation(), ungroup(row.name))}
+                    />
+                  ) : null
+                }
+              />
+            );
+          }
+          const n = row.node;
           const master = isMasterNode(project, n.id);
-          const group = n.layer !== "render" ? n.layout?.group : undefined;
           const variant = hasVariant(n, orientationOf(project.format)) ? orientationOf(project.format) : undefined;
+          const held = relationsTitle(n, everything, project);
           return (
-          <NodeRow
-            key={n.id}
-            node={n}
-            selected={selectedIds.includes(n.id)}
-            locked={!!locked[n.id]}
-            draggable={!master}
-            tags={[...(group ? [group] : []), ...(master ? ["master"] : []), ...(variant ? [variant] : [])]}
-            onSelect={(e) => select([n.id], { toggle: e.shiftKey || e.metaKey })}
-            onDrop={(fromId) => reorder(fromId, own.indexOf(n))}
-            extra={
-              selectedIds.includes(n.id) && !readOnly && !master ? (
-                <>
-                  <IconButton icon="up" title="Bring forward" size={12} onClick={(e) => (e.stopPropagation(), reorder(n.id, "forward"))} />
-                  <IconButton icon="down" title="Send backward" size={12} onClick={(e) => (e.stopPropagation(), reorder(n.id, "backward"))} />
-                  <IconButton icon="trash" title="Delete (⌫)" size={12} onClick={(e) => (e.stopPropagation(), deleteSelection())} />
-                </>
-              ) : null
-            }
-          />
+            <NodeRow
+              key={n.id}
+              node={n}
+              nested={!!row.inGroup}
+              selected={selectedIds.includes(n.id)}
+              locked={!!locked[n.id]}
+              draggable={!master}
+              tags={[...(master ? ["master"] : []), ...(variant ? [variant] : [])]}
+              relations={held}
+              onSelect={(e) => select([n.id], { toggle: e.shiftKey || e.metaKey })}
+              onDrop={(fromId) => reorder(fromId, own.indexOf(n))}
+              extra={
+                selectedIds.includes(n.id) && !readOnly && !master ? (
+                  <>
+                    <IconButton icon="up" title="Bring forward" size={12} onClick={(e) => (e.stopPropagation(), reorder(n.id, "forward"))} />
+                    <IconButton icon="down" title="Send backward" size={12} onClick={(e) => (e.stopPropagation(), reorder(n.id, "backward"))} />
+                    <IconButton icon="trash" title="Delete (⌫)" size={12} onClick={(e) => (e.stopPropagation(), deleteSelection())} />
+                  </>
+                ) : null
+              }
+            />
           );
         })}
         {!all.length && <li className="muted small pad">Nothing on this layer yet.</li>}

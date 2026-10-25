@@ -1,14 +1,37 @@
 /**
- * The 2D interaction layer (Text / 2D / Background modes): hit-testing, selection handles,
- * drag to move (snapped), resize, rotate and marquee. Coordinates: canvas px × zoom.
+ * The 2D interaction layer (Text / 2D modes): hit-testing, selection handles, drag to move
+ * (snapped), resize, rotate and marquee, flow groups, and the connector knobs that attach a
+ * block. Coordinates: canvas px × zoom.
+ *
+ * - A flow group selects as one: clicking a member selects every member on this layer, and
+ *   dragging moves the group. Double-click a member to work on it alone (until you click
+ *   outside the group).
+ * - A single selected block shows a knob on each edge. Drag a knob onto another block to stack
+ *   against it (a block beyond that edge) or share the edge (a block beside it), or onto the
+ *   canvas to pin the edge to the nearest format line: the relation is measured where the block
+ *   is, so nothing moves (editor-core `connectorIntent`).
  *
  * A drag is one gesture: the store's history is paused while it runs and gets one undo step at
  * the end.
  */
 import { useRef, useState } from "react";
 import type { Box, Layer, Node } from "@xds/protocol";
-import { pxRectToBox, rectsBounds, snapMove, snapResize, snapTargets, type PxRect, type SnapLine } from "@xds/editor-core";
-import { boxBoundsPx, boxPx, pointInBox, slideNodes, useActiveSlide, useStudio } from "../../store";
+import {
+  connectorIntent,
+  pxRectToBox,
+  rectsBounds,
+  relationForIntent,
+  relationLabel,
+  snapMove,
+  snapResize,
+  snapTargets,
+  type ConnectorIntent,
+  type PxRect,
+  type Side,
+  type SnapLine,
+} from "@xds/editor-core";
+import { boxBoundsPx, boxPx, nodeLabel, pointInBox, slideNodes, useActiveSlide, useStudio } from "../../store";
+import { layoutGuide } from "../../stage/SlideStage";
 import { GapReadouts } from "./GapReadouts";
 import { SnapLinesOverlay } from "./Overlays";
 import { GroupOverlay } from "./GroupOverlay";
@@ -18,8 +41,11 @@ type BoxNode = Exclude<Node, { layer: "render" }>;
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
+const SIDES: Side[] = ["top", "right", "bottom", "left"];
+
 type Drag =
   | { kind: "move"; x0: number; y0: number; boxes: Record<string, Box>; moved: boolean; hitId: string | null; shift: boolean }
+  | { kind: "connect"; id: string; side: Side; x: number; y: number; intent: ConnectorIntent | null }
   | { kind: "resize"; id: string; handle: Handle; x0: number; y0: number; box: Box }
   | { kind: "rotate"; id: string; cx: number; cy: number; box: Box }
   | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; additive: boolean; base: string[] };
@@ -38,6 +64,10 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
   /** The block being moved or resized, for the gap readouts. */
   const [dragRect, setDragRect] = useState<{ rect: PxRect; others: PxRect[] } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  /** The flow group being worked inside (double-click a member), or null. */
+  const [entered, setEntered] = useState<string | null>(null);
+  const [connect, setConnect] = useState<{ id: string; side: Side; x: number; y: number; intent: ConnectorIntent | null } | null>(null);
+  const layout = useStudio((s) => s.layout);
 
   const project = useStudio((s) => s.project);
   const all = slideNodes(project, slide).filter((n): n is BoxNode => n.layer !== "render");
@@ -59,7 +89,7 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
     return null;
   };
   const othersFor = (exclude: Set<string>): PxRect[] =>
-    all.filter((n) => !exclude.has(n.id) && !n.hidden && n.layer !== "ground").map((n) => boxBoundsPx(n.box, W, H));
+    all.filter((n) => !exclude.has(n.id) && !n.hidden).map((n) => boxBoundsPx(n.box, W, H));
   const targetsFor = (exclude: Set<string>) =>
     snapTargets({
       width: W,
@@ -69,6 +99,16 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       others: othersFor(exclude),
     });
   const threshold = 6 / zoom;
+  const groups = slide?.groups ?? {};
+  /** A node's flow group, when the slide declares it. */
+  const groupOf = (n: BoxNode) => (n.layout?.group && groups[n.layout.group] ? n.layout.group : null);
+  /** Clicking a member of a group (not entered) means the group: its members on this layer. */
+  const unitOf = (n: BoxNode): string[] => {
+    const g = groupOf(n);
+    if (!g || g === entered) return [n.id];
+    return layerNodes.filter((m) => m.layout?.group === g && !m.hidden && !locked[m.id]).map((m) => m.id);
+  };
+  const rectOf = (n: BoxNode): PxRect => layout[n.id]?.rect ?? boxPx(n.box, W, H);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -76,7 +116,12 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
     const p = toCanvas(e);
     const target = e.target as HTMLElement;
     const handle = target.dataset.handle as Handle | "rot" | undefined;
+    const knob = target.dataset.knob as Side | undefined;
     ref.current!.setPointerCapture(e.pointerId);
+    if (knob && selected.length === 1 && !readOnly && !locked[selected[0].id]) {
+      drag.current = { kind: "connect", id: selected[0].id, side: knob, x: p.x, y: p.y, intent: null };
+      return;
+    }
     if (handle && selected.length === 1 && !readOnly && !locked[selected[0].id]) {
       const n = selected[0];
       st.beginGesture();
@@ -87,15 +132,17 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       return;
     }
     const hit = hitTest(p.x, p.y);
+    if (entered && (!hit || groupOf(hit) !== entered)) setEntered(null);
     if (hit) {
       const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+      const unit = hit && groupOf(hit) !== entered ? unitOf(hit) : [hit.id];
       let ids = selectedIds;
       if (additive) {
-        st.select([hit.id], { toggle: true });
+        st.select(unit, unit.every((id) => selectedIds.includes(id)) ? { toggle: true } : { additive: true });
         ids = useStudio.getState().selectedIds;
-      } else if (!selectedIds.includes(hit.id)) {
-        st.select([hit.id]);
-        ids = [hit.id];
+      } else if (!unit.every((id) => selectedIds.includes(id)) || (unit.length === 1 && !selectedIds.includes(hit.id))) {
+        st.select(unit);
+        ids = unit;
       }
       if (readOnly || !ids.includes(hit.id)) return;
       const boxes: Record<string, Box> = {};
@@ -117,6 +164,14 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
     }
     const st = useStudio.getState();
     const useSnap = snap !== e.altKey; // Alt inverts snapping
+    if (d.kind === "connect") {
+      const node = layerNodes.find((n) => n.id === d.id) ?? all.find((n) => n.id === d.id);
+      if (!node) return;
+      const targets = all.filter((n) => n.id !== d.id && !n.hidden).map((n) => ({ id: n.id, rect: rectOf(n) }));
+      d.intent = connectorIntent(d.side, rectOf(node), p, targets, layoutGuide(project!, guide));
+      setConnect({ id: d.id, side: d.side, x: p.x, y: p.y, intent: d.intent });
+      return;
+    }
     if (d.kind === "move") {
       let dx = p.x - d.x0;
       let dy = p.y - d.y0;
@@ -250,8 +305,25 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
     setSnapLines([]);
     setDragRect(null);
     setMarquee(null);
+    setConnect(null);
     if (!d) return;
     const st = useStudio.getState();
+    if (d.kind === "connect") {
+      const node = all.find((n) => n.id === d.id);
+      const intent = d.intent;
+      if (!node || !intent) return;
+      const anchor = intent.kind === "pin" ? null : all.find((n) => n.id === intent.anchor) ?? null;
+      const ink = st.ink;
+      const r = relationForIntent(
+        intent,
+        { rect: rectOf(node), ink: ink[node.id] ?? null },
+        anchor ? { rect: rectOf(anchor), ink: ink[anchor.id] ?? null } : null,
+        layoutGuide(project!, guide),
+        snap ? 1 : 0,
+      );
+      if (r) st.attach(node.id, r);
+      return;
+    }
     if (d.kind === "move") {
       if (d.moved) st.endGesture();
       else if (!d.shift && d.hitId && st.selectedIds.length > 1) st.select([d.hitId]);
@@ -302,6 +374,15 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onPointerLeave={() => setHoverId(null)}
+      onDoubleClick={(e) => {
+        const p = toCanvas(e as unknown as React.PointerEvent);
+        const hit = hitTest(p.x, p.y);
+        const g = hit && groupOf(hit);
+        if (hit && g) {
+          setEntered(g);
+          useStudio.getState().select([hit.id]);
+        }
+      }}
     >
       <SnapLinesOverlay lines={snapLines} W={W} H={H} zoom={z} />
       {dragRect && <GapReadouts rect={dragRect.rect} others={dragRect.others} u={guide?.u ?? 8} W={W} H={H} zoom={z} />}
@@ -314,9 +395,110 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       {groupRect && (
         <div className="group-box" style={{ left: groupRect.x * z, top: groupRect.y * z, width: groupRect.w * z, height: groupRect.h * z }} />
       )}
+      {selected.length === 1 && !readOnly && !locked[selected[0].id] && !connect && (
+        <Knobs rect={rectOf(selected[0])} rotation={selected[0].box.rotation ?? 0} zoom={z} />
+      )}
+      {connect && (
+        <ConnectPreview
+          connect={connect}
+          from={rectOf(all.find((n) => n.id === connect.id)!)}
+          target={connect.intent && connect.intent.kind !== "pin" ? all.find((n) => n.id === (connect.intent as { anchor: string }).anchor) : undefined}
+          targetRect={(n) => rectOf(n)}
+          label={(id) => {
+            const n = all.find((x) => x.id === id);
+            return n ? nodeLabel(n, project) : id;
+          }}
+          W={W}
+          H={H}
+          zoom={z}
+        />
+      )}
+      {entered && groupRect === null && <div className="entered-tag" style={{ left: 8, top: 8 }}>Inside group {entered} · click outside to leave</div>}
       {marquee && (
         <div className="marquee" style={{ left: marquee.x * z, top: marquee.y * z, width: marquee.w * z, height: marquee.h * z }} />
       )}
     </div>
+  );
+}
+
+/** The four edge knobs of the selected block: drag one to attach that edge. */
+function Knobs({ rect, rotation, zoom }: { rect: PxRect; rotation: number; zoom: number }) {
+  if (rotation) return null; // a rotated block's edges aren't the format's axes
+  const z = zoom;
+  const at: Record<Side, [number, number]> = {
+    top: [rect.x + rect.w / 2, rect.y],
+    bottom: [rect.x + rect.w / 2, rect.y + rect.h],
+    left: [rect.x, rect.y + rect.h / 2],
+    right: [rect.x + rect.w, rect.y + rect.h / 2],
+  };
+  const out = 14; // screen px beyond the edge, clear of the resize handles
+  const shift: Record<Side, [number, number]> = { top: [0, -out], bottom: [0, out], left: [-out, 0], right: [out, 0] };
+  return (
+    <>
+      {SIDES.map((s) => (
+        <span
+          key={s}
+          className={`knob knob-${s}`}
+          data-knob={s}
+          title={`Drag to attach the ${s} edge: onto a block, or onto a line of the format`}
+          style={{ left: at[s][0] * z + shift[s][0], top: at[s][1] * z + shift[s][1] }}
+        />
+      ))}
+    </>
+  );
+}
+
+/** While a knob is dragged: a line to the pointer, the target highlighted, and what releasing makes. */
+function ConnectPreview({
+  connect,
+  from,
+  target,
+  targetRect,
+  label,
+  W,
+  H,
+  zoom,
+}: {
+  connect: { side: Side; x: number; y: number; intent: ConnectorIntent | null };
+  from: PxRect;
+  target?: BoxNode;
+  targetRect: (n: BoxNode) => PxRect;
+  label: (id: string) => string;
+  W: number;
+  H: number;
+  zoom: number;
+}) {
+  const z = zoom;
+  const s = connect.side;
+  const start = s === "top" ? [from.x + from.w / 2, from.y] : s === "bottom" ? [from.x + from.w / 2, from.y + from.h] : s === "left" ? [from.x, from.y + from.h / 2] : [from.x + from.w, from.y + from.h / 2];
+  const it = connect.intent;
+  const words: Record<string, string> = { below: "below", above: "above", rightOf: "right of", leftOf: "left of" };
+  const text = !it
+    ? ""
+    : it.kind === "pin"
+      ? relationLabel({ kind: "pin", edge: it.edge, to: it.to, offset: 0 }, label).replace(/, .*$/, "")
+      : it.kind === "stack"
+        ? `Stack ${words[it.dir]} ${label(it.anchor)}`
+        : `Share the ${it.edge} edge with ${label(it.anchor)}`;
+  const tr = target ? targetRect(target) : null;
+  const vertical = it?.kind === "pin" && (it.edge === "left" || it.edge === "right" || it.edge === "cx");
+  return (
+    <>
+      <svg className="overlay connect" viewBox={`0 0 ${W} ${H}`} width={W * z} height={H * z} preserveAspectRatio="none">
+        {tr && <rect className="connect-target" x={tr.x} y={tr.y} width={tr.w} height={tr.h} />}
+        {it?.kind === "pin" &&
+          (vertical ? (
+            <line className="connect-line-target" x1={it.px} x2={it.px} y1={0} y2={H} />
+          ) : (
+            <line className="connect-line-target" x1={0} x2={W} y1={it.px} y2={it.px} />
+          ))}
+        <line className="connect-wire" x1={start[0]} y1={start[1]} x2={connect.x} y2={connect.y} />
+      </svg>
+      {text && (
+        <div className="connect-label" style={{ left: connect.x * z + 12, top: connect.y * z + 12 }}>
+          {text}
+        </div>
+      )}
+    </>
   );
 }

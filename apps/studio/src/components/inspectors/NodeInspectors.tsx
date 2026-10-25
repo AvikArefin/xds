@@ -2,8 +2,6 @@ import {
   isAsset,
   isShape,
   type Box,
-  type DesignParam,
-  type GroundNode,
   type ImageData,
   type ImageNode,
   type Node,
@@ -103,8 +101,8 @@ export function TransformInspector({ nodes }: { nodes: BoxNode[] }) {
           range={m && single ? [m.top, H - m.bottom - single.h] : undefined}
           onChange={(v) => setPx("y", v)}
         />
-        <NumberField label="W" value={sw} unit="px" min={1} disabled={readOnly} range={m && nodes[0]?.layer !== "ground" ? [1, W - m.left - m.right] : undefined} onChange={(v) => setPx("w", v)} />
-        <NumberField label="H" value={sh} unit="px" min={1} disabled={readOnly} range={m && nodes[0]?.layer !== "ground" ? [1, H - m.top - m.bottom] : undefined} onChange={(v) => setPx("h", v)} />
+        <NumberField label="W" value={sw} unit="px" min={1} disabled={readOnly} range={m ? [1, W - m.left - m.right] : undefined} onChange={(v) => setPx("w", v)} />
+        <NumberField label="H" value={sh} unit="px" min={1} disabled={readOnly} range={m ? [1, H - m.top - m.bottom] : undefined} onChange={(v) => setPx("h", v)} />
         <NumberField
           label="Rot"
           value={rot}
@@ -430,146 +428,6 @@ export function ShapeInspector({ nodes: all }: { nodes: ImageNode[] }) {
           />
         </Row>
       ))}
-    </Section>
-  );
-}
-
-function ParamControl({
-  param,
-  value,
-  isSet,
-  onChange,
-  disabled,
-}: {
-  param: DesignParam;
-  value: unknown;
-  isSet: boolean;
-  onChange: (v: string | number | boolean | undefined) => void;
-  disabled?: boolean;
-}) {
-  const project = useStudio((s) => s.project)!;
-  const label = (
-    <span className={`lbl${isSet ? " set" : ""}`} title={param.name}>
-      {param.label ?? param.name}
-    </span>
-  );
-  switch (param.type) {
-    case "number":
-      return (
-        <NumberField
-          label={label}
-          value={isSet ? (value as number) : undefined}
-          placeholder={value as number}
-          min={param.min}
-          max={param.max}
-          step={param.step ?? (param.max !== undefined && param.min !== undefined && param.max - param.min <= 2 ? 0.01 : 1)}
-          disabled={disabled}
-          onChange={onChange}
-        />
-      );
-    case "color": {
-      const isToken = typeof value === "string" && project.brand.colors.some((c) => c.name === value);
-      return (
-        <Row label={label}>
-          {isToken || !value ? (
-            <ColorTokenSelect project={project} value={value as string | undefined} allowNone noneLabel="Default" disabled={disabled} onChange={onChange} />
-          ) : (
-            <div className="inline">
-              <span className="swatch" style={{ background: String(value) }} />
-              <TextField value={String(value)} disabled={disabled} onChange={(v) => onChange(v || undefined)} />
-              <ColorTokenSelect project={project} value={undefined} allowNone noneLabel="Token…" disabled={disabled} onChange={onChange} />
-            </div>
-          )}
-        </Row>
-      );
-    }
-    case "select":
-      return (
-        <Row label={label}>
-          <Select value={value as string} options={param.options ?? []} disabled={disabled} onChange={onChange} />
-        </Row>
-      );
-    case "boolean":
-      return (
-        <Row label={label}>
-          <Checkbox checked={!!value} disabled={disabled} onChange={onChange} />
-        </Row>
-      );
-    default:
-      return (
-        <Row label={label}>
-          <TextField value={String(value ?? "")} disabled={disabled} onChange={(v) => onChange(v)} />
-        </Row>
-      );
-  }
-}
-
-export function GroundInspector({ nodes }: { nodes: GroundNode[] }) {
-  const designs = useStudio((s) => s.designs);
-  const readOnly = useStudio((s) => s.readOnly);
-  const editNodes = useStudio((s) => s.editNodes);
-  const patchData = useStudio((s) => s.patchData);
-  const ids = nodes.map((n) => n.id);
-  const design = shared(nodes, (n) => n.data.design);
-  const info = typeof design === "string" ? designs[design] : undefined;
-  const manifest = info?.manifest;
-  const single = nodes.length === 1 ? nodes[0] : null;
-  const variant = single?.data.variant;
-  const variantValues = manifest?.variants?.find((v) => v.name === variant)?.values ?? {};
-
-  const setValue = (name: string, v: string | number | boolean | undefined) =>
-    editNodes(ids, (n) => {
-      if (n.layer !== "ground") return n;
-      const values = { ...(n.data.values ?? {}) };
-      if (v === undefined) delete values[name];
-      else values[name] = v;
-      const data: GroundNode["data"] = { ...n.data, values };
-      if (!Object.keys(values).length) delete data.values;
-      return { ...n, data };
-    });
-
-  return (
-    <Section title="Background">
-      <Row label="Design">
-        <Select
-          value={design as string | typeof MIXED}
-          options={Object.keys(designs)}
-          disabled={readOnly}
-          onChange={(v) => v && patchData(ids, { design: v, variant: undefined, values: undefined })}
-        />
-      </Row>
-      {info?.error && (
-        <div className="callout sev-error">
-          <Icon name="error" size={12} /> {info.error}
-        </div>
-      )}
-      {single && manifest?.variants?.length ? (
-        <div className="variants">
-          {manifest.variants.map((v) => (
-            <button
-              type="button"
-              key={v.name}
-              className={`chip${variant === v.name ? " active" : ""}`}
-              disabled={readOnly}
-              onClick={() => patchData(ids, { variant: variant === v.name ? undefined : v.name })}
-            >
-              {v.name}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {single && manifest?.params?.length ? (
-        <div className="params">
-          {manifest.params.map((p) => {
-            const own = single.data.values?.[p.name];
-            const value = own ?? variantValues[p.name] ?? p.default;
-            return (
-              <ParamControl key={p.name} param={p} value={value} isSet={own !== undefined} disabled={readOnly} onChange={(v) => setValue(p.name, v)} />
-            );
-          })}
-        </div>
-      ) : null}
-      {nodes.length > 1 && <div className="muted small">Select one background to edit its parameters.</div>}
     </Section>
   );
 }

@@ -692,8 +692,10 @@ export function ListRow({
   onClick,
   onDoubleClick,
   actions,
+  className,
 }: {
   label: React.ReactNode;
+  className?: string;
   title?: string;
   selected?: boolean;
   hidden?: boolean;
@@ -710,7 +712,7 @@ export function ListRow({
   const draggable = !!dragType && !!dragId && !readOnly;
   return (
     <li
-      className={`node-row${selected ? " selected" : ""}${hidden ? " is-hidden" : ""}${over ? " drop" : ""}`}
+      className={`node-row${selected ? " selected" : ""}${hidden ? " is-hidden" : ""}${over ? " drop" : ""}${className ? ` ${className}` : ""}`}
       title={title}
       onClick={onClick}
       onDoubleClick={onDoubleClick}

@@ -1,7 +1,8 @@
-import type { Lighting, Project, TypeRole } from "@xds/protocol";
+import type { Backdrop, Lighting, Project, TypeRole } from "@xds/protocol";
 import { LEVELS, LIGHTING_DEFAULTS, useStudio, type Level } from "../../store";
 import { fetchFont } from "../commands";
-import { ColorTokenSelect, IconButton, NumberField, Row, Section, Select, TextField } from "../ui";
+import { Checkbox, ColorTokenSelect, IconButton, NumberField, Row, Section, Select, TextField } from "../ui";
+import { BackdropControls } from "./BackdropControls";
 import { LightingControls } from "./LightingControls";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -202,6 +203,61 @@ export function BrandInspector() {
             })
           }
         />
+      </Section>
+
+      <Section title="Default backdrop">
+        <BackdropControls
+          project={project}
+          value={project.backdrop}
+          disabled={readOnly}
+          onPatch={(patch, remove = []) =>
+            editProject((p) => {
+              const b = { ...p.backdrop, ...patch } as Record<string, unknown>;
+              for (const k of remove) delete b[k];
+              return { ...p, backdrop: b as unknown as Backdrop };
+            })
+          }
+        />
+      </Section>
+
+      <Section title="Final render">
+        <Row label="Samples" hint="Cycles samples per pixel for the final scene; more is cleaner and slower (previews always use EEVEE)">
+          <NumberField
+            value={project.render?.samples}
+            placeholder={128}
+            min={1}
+            max={4096}
+            step={16}
+            disabled={readOnly}
+            onChange={(samples) =>
+              editProject((p) => {
+                const r = { ...(p.render ?? {}) } as Record<string, unknown>;
+                if (samples === undefined) delete r.samples;
+                else r.samples = Math.round(samples);
+                const out = { ...p, render: r as Project["render"] };
+                if (!Object.keys(r).length) delete out.render;
+                return out;
+              })
+            }
+          />
+        </Row>
+        <Row label="Denoise">
+          <Checkbox
+            checked={project.render?.denoise !== false}
+            disabled={readOnly}
+            label="Denoise the final render"
+            onChange={(on) =>
+              editProject((p) => {
+                const r = { ...(p.render ?? {}) } as Record<string, unknown>;
+                if (on) delete r.denoise;
+                else r.denoise = false;
+                const out = { ...p, render: r as Project["render"] };
+                if (!Object.keys(r).length) delete out.render;
+                return out;
+              })
+            }
+          />
+        </Row>
       </Section>
     </div>
   );

@@ -1,12 +1,12 @@
 import { useRef } from "react";
 import type { Lighting, Project } from "@xds/protocol";
 import { LIGHTING_DEFAULTS, useStudio } from "../../store";
-import { ColorTokenSelect, NumberField, Row, Segmented } from "../ui";
+import { ColorTokenSelect, NumberField, Row } from "../ui";
 
 const LOOKS: { value: NonNullable<Lighting["look"]>; label: string; hint: string }[] = [
   { value: "softbox", label: "Softbox", hint: "anything; catalog shots" },
   { value: "contrast", label: "Contrast", hint: "premium, glass, metal" },
-  { value: "rim", label: "Rim", hint: "dark product on dark ground" },
+  { value: "rim", label: "Rim", hint: "dark product on a dark backdrop" },
   { value: "bright", label: "Bright", hint: "white products, high key" },
 ];
 
@@ -122,18 +122,6 @@ export function LightingControls({
       </Row>
       <Row label={<span className={`lbl${mark("elevation")}`}>Elevation</span>}>
         <NumberField value={value.elevation} min={0} max={80} unit="°" disabled={disabled} onChange={(elevation) => elevation !== undefined && onPatch({ elevation })} />
-      </Row>
-      <Row label={<span className={`lbl${mark("shadow")}`}>Shadow</span>}>
-        <Segmented
-          value={value.shadow}
-          disabled={disabled}
-          options={[
-            { value: "contact", label: "Contact" },
-            { value: "soft", label: "Soft" },
-            { value: "none", label: "None" },
-          ]}
-          onChange={(shadow) => onPatch({ shadow })}
-        />
       </Row>
       <Row label={<span className={`lbl${mark("brightness")}`}>Brightness</span>}>
         <NumberField

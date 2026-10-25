@@ -1,13 +1,12 @@
 import type { AuditReport, Finding, Layer, Project } from "@xds/protocol";
-import type { DesignInfo, ExportEntry, FormatProfile, Guide, GuideBand, Level, ProjectListItem, ProjectResponse } from "../types";
+import type { ExportEntry, FormatProfile, Guide, GuideBand, Level, ProjectListItem, ProjectResponse } from "../types";
 
 export type Mode = "present" | Layer;
-export const MODES: Mode[] = ["present", "type", "image", "render", "ground"];
+export const MODES: Mode[] = ["present", "type", "image", "render"];
 
 export const LEVELS: Level[] = ["expressive", "display", "headline", "subhead", "body", "caption"];
 
 export type GuideJson = Guide;
-export type DesignInfoJson = DesignInfo;
 export type FormatPreset = FormatProfile;
 export type { ExportEntry, GuideBand, Level, ProjectListItem, ProjectResponse };
 
@@ -19,7 +18,7 @@ export interface Notice {
 }
 
 export interface Job {
-  kind: "audit" | "export" | "save" | "import" | "fonts" | "design";
+  kind: "audit" | "export" | "save" | "import" | "fonts";
   running: boolean;
   lines: string[];
 }

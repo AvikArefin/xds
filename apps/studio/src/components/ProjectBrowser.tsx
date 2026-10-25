@@ -176,7 +176,7 @@ function RestoreTab() {
     if (isDirty(st) && !(await st.save())) return;
     const label = await useStudio.getState().ask({
       title: "Snapshot now",
-      message: "Copies project.json, designs/ and screens/ into .snapshots/. A labelled snapshot is kept until you delete it.",
+      message: "Copies project.json and screens/ into .snapshots/. A labelled snapshot is kept until you delete it.",
       label: "Label (optional)",
       confirm: "Snapshot",
     });
@@ -239,7 +239,7 @@ function RestoreTab() {
       {error && <div className="callout sev-error">{error}</div>}
       <div className="muted small">
         Snapshots are taken by hand, before a big save (a format change, a slide added or removed, many nodes changed) and before a
-        restore. They hold project.json, designs and screens.
+        restore. They hold project.json and screens.
       </div>
       <ul className="pb-list">
         {items?.map((s) => (

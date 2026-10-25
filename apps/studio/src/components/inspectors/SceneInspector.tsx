@@ -1,9 +1,11 @@
 import type { FreeCamera, Pose, RenderNode, Vec3 } from "@xds/protocol";
 import { PLACE_DEFAULTS, renderNodePose, resolvePlace } from "@xds/editor-core";
 import { fileUrl } from "../../api";
+import { effectiveBackdrop } from "@xds/editor-core";
 import { FRAME_DEFAULTS, effectiveCamera, effectiveLighting, getSlide, useStudio } from "../../store";
 import { Icon } from "../Icon";
 import { Checkbox, MIXED, NumberField, Row, Section, Segmented, shared } from "../ui";
+import { BackdropControls } from "./BackdropControls";
 import { LightingControls } from "./LightingControls";
 
 const AXES = ["x", "y", "z"] as const;
@@ -222,7 +224,7 @@ export function SceneInspector({ nodes }: { nodes: RenderNode[] }) {
   const project = useStudio((s) => s.project)!;
   const slide = useStudio((s) => getSlide(s.project, s.activeSlideId));
   const readOnly = useStudio((s) => s.readOnly);
-  const { patchLighting, useLightingForAll } = useStudio.getState();
+  const { patchLighting, useLightingForAll, patchBackdrop, useBackdropForAll } = useStudio.getState();
   const obj = nodes.length === 1 ? project.objects?.find((o) => o.id === nodes[0].data.object) : undefined;
   return (
     <div className="inspector-body">
@@ -238,7 +240,7 @@ export function SceneInspector({ nodes }: { nodes: RenderNode[] }) {
           {nodes.length === 1 && <Articulation node={nodes[0]} />}
         </>
       ) : (
-        <div className="muted small pad">Click an object in the viewport or the list to edit its pose.</div>
+        <div className="muted small pad">Click an object on the canvas or in the list. Drag it to move it (Turn and Size in the toolbar), drag the empty canvas to orbit.</div>
       )}
       <CameraSection />
       <Section
@@ -261,8 +263,34 @@ export function SceneInspector({ nodes }: { nodes: RenderNode[] }) {
           onPatch={patchLighting}
         />
         <div className="hint-row">
-          <span className="muted small">Hold L and drag in the viewport to swing the light.</span>
+          <span className="muted small">Hold L and drag on the canvas to swing the light.</span>
           <button type="button" className="btn small" disabled={readOnly} onClick={() => useLightingForAll()}>
+            Use for all slides
+          </button>
+        </div>
+      </Section>
+      <Section
+        title="Backdrop"
+        actions={
+          slide?.backdrop ? (
+            <button type="button" className="link-btn" disabled={readOnly} onClick={() => patchBackdrop({}, Object.keys(slide.backdrop!) as never)}>
+              Use project default
+            </button>
+          ) : (
+            <span className="muted small">project default</span>
+          )
+        }
+      >
+        <BackdropControls
+          project={project}
+          value={effectiveBackdrop(project, slide)}
+          overridden={slide?.backdrop}
+          disabled={readOnly}
+          onPatch={patchBackdrop}
+        />
+        <div className="hint-row">
+          <span className="muted small">Rendered with the scene: a solid color stays exact, a sweep is lit.</span>
+          <button type="button" className="btn small" disabled={readOnly} onClick={() => useBackdropForAll()}>
             Use for all slides
           </button>
         </div>

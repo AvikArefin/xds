@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { LAYER_LABELS, type Layer } from "@xds/protocol";
+import { LAYER_LABELS } from "@xds/protocol";
 import { layerOrder, useStudio } from "../../store";
 import { formatOptions, useFormatCatalog } from "../FormatSelect";
 import { Icon } from "../Icon";
@@ -17,7 +17,7 @@ export function PresentPanel() {
   const exports = useStudio((s) => s.exports);
   const exportJob = useStudio((s) => s.jobs.export);
   const hiddenLayers = useStudio((s) => s.hiddenLayers);
-  const { setLayerOrder, setMode, exportSlides, loadExports, toggleLayer } = useStudio.getState();
+  const { setMode, exportSlides, loadExports, toggleLayer } = useStudio.getState();
   const catalog = useFormatCatalog();
   const current = project.format.preset;
   const targetOptions = formatOptions(catalog).filter((o) => o.value !== current);
@@ -25,15 +25,7 @@ export function PresentPanel() {
     void loadExports();
   }, [loadExports]);
 
-  const order = layerOrder(project); // back → front
-  const frontToBack = [...order].reverse();
-  /** Drop `from` onto `to`'s row: `from` takes `to`'s place in the stack. */
-  const moveTo = (from: Layer, to: Layer) => {
-    if (from === to) return;
-    const next = order.filter((l) => l !== from);
-    next.splice(order.indexOf(to), 0, from);
-    setLayerOrder(next);
-  };
+  const frontToBack = [...layerOrder()].reverse();
 
   return (
     <div className="side-panel">
@@ -48,11 +40,8 @@ export function PresentPanel() {
             <ListRow
               key={l}
               label={LAYER_LABELS[l]}
-              title="Drag to reorder · double-click to edit this layer"
+              title={l === "render" ? "The scene: backdrop and 3D, rendered by Blender · double-click to edit" : "Double-click to edit this layer"}
               hidden={!shown}
-              dragType="text/x-xds-layer"
-              dragId={l}
-              onDropFrom={(from) => moveTo(from as Layer, l)}
               onDoubleClick={() => setMode(l)}
               actions={
                 <IconButton

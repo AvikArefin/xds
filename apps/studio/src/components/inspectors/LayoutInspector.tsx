@@ -1,233 +1,207 @@
 /**
- * The Layout section (human-interaction §4 "Pin and align"): a 2D node's relations, which the
- * layout resolves into its box (data-models §2.5a). Pins to the format's lines, an edge shared
- * with another node, a stack below/above/right of/left of another node, and a text box that
- * fits its text. Each relation has a Free action that detaches it and leaves the box where it is.
+ * The Layout section (human-interaction §4 "Attach"): what holds a 2D block, as a list of
+ * sentences ("2u below Headline", "Left on the margin"), each with its gap or offset and a ×
+ * that detaches it (the box stays where it is). Attaching never moves anything: a new relation
+ * is measured from where the block already is (editor-core `relations`).
+ *
+ * - **Pin** edges: the box diagram pins an edge to the nearest format line where it is; the
+ *   row's menu picks another line;
+ * - **Attach to a block**: below, above, right of, left of (a stack, ink to ink) or sharing an
+ *   edge (an align), picked from the slide's blocks;
+ * - **Fit height to text** for text blocks.
+ * On the canvas, the knobs on a selected block's edges do the same by dragging (Overlay2D).
  */
-import type { AlignTo, Layout, Node, Pin, Pins, Stack, TypeNode } from "@xds/protocol";
-import { stackOf } from "@xds/protocol";
-import { PIN_EDGES, type Edge } from "@xds/editor-core";
-import { nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
-import { Checkbox, MIXED, NumberField, Row, Section, Segmented, Select, shared } from "../ui";
+import type { AlignTo, Node, Pin } from "@xds/protocol";
+import {
+  PIN_LINES,
+  alignHere,
+  axisOf,
+  layoutSpecOf,
+  lineLabel,
+  naturalStackDir,
+  pinHere,
+  relationKey,
+  relationLabel,
+  relationsOf,
+  stackHere,
+  type Edge,
+  type Relation,
+  type StackDir,
+} from "@xds/editor-core";
+import { boxPx, nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
+import { layoutGuide } from "../../stage/SlideStage";
+import { Icon } from "../Icon";
+import { Checkbox, IconButton, Menu, MenuItem, NumberField, Row, Section, Select } from "../ui";
 
 type BoxNode = Exclude<Node, { layer: "render" }>;
-type Line = Pin["to"];
 
-const LINES: { value: Line; label: string }[] = [
-  { value: "margin", label: "Margin" },
-  { value: "safe", label: "Safe zone" },
-  { value: "edge", label: "Canvas edge" },
-  { value: "center", label: "Center" },
-  { value: "third", label: "Third" },
-  { value: "two-thirds", label: "Two thirds" },
-];
-const EDGE_LABELS: Record<Edge, string> = { left: "Left", right: "Right", top: "Top", bottom: "Bottom", cx: "Center X", cy: "Center Y" };
-const X_EDGES: AlignTo["edge"][] = ["left", "center", "right"];
-const Y_EDGES: AlignTo["edge"][] = ["top", "middle", "bottom"];
+const DIR_LABELS: Record<StackDir, string> = { below: "Below", above: "Above", rightOf: "Right of", leftOf: "Left of" };
+const ALIGN_LABELS: Record<AlignTo["edge"], string> = {
+  left: "Left edges",
+  center: "Centers (x)",
+  right: "Right edges",
+  top: "Top edges",
+  middle: "Middles (y)",
+  bottom: "Bottom edges",
+};
 
-function FreeButton({ onClick, disabled, title }: { onClick: () => void; disabled?: boolean; title: string }) {
-  return (
-    <button type="button" className="btn small ghost" disabled={disabled} title={title} onClick={onClick}>
-      Free
-    </button>
-  );
-}
-
-function PinRows({ nodes }: { nodes: BoxNode[] }) {
-  const readOnly = useStudio((s) => s.readOnly);
-  const { patchLayout, detachLayout } = useStudio.getState();
-  const ids = nodes.map((n) => n.id);
-  const pinOf = (n: BoxNode, e: Edge) => n.layout?.pin?.[e];
-  const anyPin = nodes.some((n) => n.layout?.pin && Object.values(n.layout.pin).some(Boolean));
-  const setPin = (e: Edge, pin: Pin | undefined) =>
-    patchLayout(ids, (l) => {
-      const pins: Pins = { ...(l?.pin ?? {}) };
-      if (pin) {
-        pins[e] = pin;
-        // a center pin and an edge pin on one axis can't both hold
-        if (e === "cx") delete pins.left, delete pins.right;
-        if (e === "cy") delete pins.top, delete pins.bottom;
-        if (e === "left" || e === "right") delete pins.cx;
-        if (e === "top" || e === "bottom") delete pins.cy;
-      } else delete pins[e];
-      return { ...(l ?? {}), pin: Object.keys(pins).length ? pins : undefined };
-    });
-  return (
-    <>
-      {PIN_EDGES.map((e) => {
-        const to = shared(nodes, (n) => pinOf(n, e)?.to);
-        const off = shared(nodes, (n) => pinOf(n, e)?.offset ?? 0);
-        return (
-          <Row key={e} label={EDGE_LABELS[e]}>
-            <div className="field-grid">
-              <Select<Line>
-                value={to === MIXED ? MIXED : to}
-                noneLabel="Not pinned"
-                options={LINES}
-                disabled={readOnly}
-                onChange={(v) => setPin(e, v ? { to: v, offset: off === MIXED ? 0 : off } : undefined)}
-              />
-              {to && to !== MIXED && (
-                <NumberField
-                  label="Offset"
-                  unit="u"
-                  value={off}
-                  step={0.5}
-                  disabled={readOnly}
-                  onChange={(v) => setPin(e, { to, offset: v ?? 0 })}
-                />
-              )}
-            </div>
-          </Row>
-        );
-      })}
-      {anyPin && (
-        <Row label="">
-          <FreeButton title="Remove every pin; the box stays where it is" disabled={readOnly} onClick={() => detachLayout(ids, "pin")} />
-        </Row>
-      )}
-    </>
-  );
-}
-
-function AlignRows({ node, others }: { node: BoxNode; others: BoxNode[] }) {
-  const readOnly = useStudio((s) => s.readOnly);
+/** Geometry the attach helpers measure from: the resolved rect and the text's ink. */
+function useGeometry() {
   const project = useStudio((s) => s.project)!;
-  const { patchLayout, detachLayout } = useStudio.getState();
-  const aligns = node.layout?.align ?? [];
-  const forAxis = (edges: AlignTo["edge"][]) => aligns.find((a) => edges.includes(a.edge));
-  const write = (edges: AlignTo["edge"][], next: AlignTo | undefined) =>
-    patchLayout([node.id], (l) => {
-      const rest = (l?.align ?? []).filter((a) => !edges.includes(a.edge));
-      const align = next ? [...rest, next] : rest;
-      return { ...(l ?? {}), align: align.length ? (align as Layout["align"]) : undefined };
-    });
-  const options = others.map((o) => ({ value: o.id, label: nodeLabel(o, project) }));
-  const axisRow = (label: string, edges: AlignTo["edge"][]) => {
-    const cur = forAxis(edges);
-    return (
-      <Row label={label}>
-        <div className="layout-align">
-          <Select
-            value={cur?.node}
-            noneLabel="No node"
-            options={options}
-            disabled={readOnly}
-            onChange={(v) => write(edges, v ? { node: v, edge: cur?.edge ?? edges[0], offset: cur?.offset ?? 0 } : undefined)}
-          />
-          {cur && (
-            <>
-              <Segmented<AlignTo["edge"]>
-                value={cur.edge}
-                options={edges.map((e) => ({ value: e, label: e[0].toUpperCase() + e.slice(1) }))}
-                disabled={readOnly}
-                onChange={(e) => write(edges, { ...cur, edge: e })}
-              />
-              <NumberField label="Offset" unit="u" value={cur.offset ?? 0} step={0.5} disabled={readOnly} onChange={(v) => write(edges, { ...cur, offset: v ?? 0 })} />
-            </>
-          )}
-        </div>
-      </Row>
-    );
+  const layout = useStudio((s) => s.layout);
+  const ink = useStudio((s) => s.ink);
+  const { width: W, height: H } = project.format;
+  return (n: BoxNode) => {
+    const p = layout[n.id];
+    const rect = p?.rect ?? boxPx(n.box, W, H);
+    return { rect, ink: ink[n.id] ?? null };
   };
-  return (
-    <>
-      {axisRow("Align X", X_EDGES)}
-      {axisRow("Align Y", Y_EDGES)}
-      {aligns.length > 0 && (
-        <Row label="">
-          <FreeButton title="Remove the aligns; the box stays where it is" disabled={readOnly} onClick={() => detachLayout([node.id], "align")} />
-        </Row>
-      )}
-    </>
-  );
 }
 
-function StackRows({ node, others }: { node: BoxNode; others: BoxNode[] }) {
-  const readOnly = useStudio((s) => s.readOnly);
+/** The box diagram: four edges and two center lines; click one to pin it where it is (or to unpin). */
+function PinDiagram({ node }: { node: BoxNode }) {
   const project = useStudio((s) => s.project)!;
-  const { patchLayout, patchData, detachLayout } = useStudio.getState();
-  const stack = stackOf(node);
-  const legacy = node.layer === "type" && !!(node as TypeNode).data.stack && !node.layout?.stack;
-  const dir = stack?.below ? "below" : stack?.above ? "above" : stack?.rightOf ? "rightOf" : stack?.leftOf ? "leftOf" : null;
-  const anchor = stack?.below ?? stack?.above ?? stack?.rightOf ?? stack?.leftOf;
-  const write = (next: Stack | undefined) => {
-    if (legacy) patchData([node.id], { stack: next });
-    else patchLayout([node.id], (l) => ({ ...(l ?? {}), stack: next }));
+  const guide = useStudio((s) => s.guide);
+  const snap = useStudio((s) => s.snap);
+  const readOnly = useStudio((s) => s.readOnly);
+  const { attach, detach } = useStudio.getState();
+  const geo = useGeometry();
+  const pins = node.layout?.pin ?? {};
+  const lg = layoutGuide(project, guide);
+  const toggle = (edge: Edge) => {
+    const cur = pins[edge];
+    if (cur) return detach(node.id, { kind: "pin", edge, to: cur.to, offset: cur.offset ?? 0 });
+    attach(node.id, pinHere(edge, geo(node).rect, lg, { round: snap ? 1 : 0 }));
   };
-  const value = dir && anchor ? `${dir}:${anchor}` : undefined;
-  const words = { below: "Below", above: "Above", rightOf: "Right of", leftOf: "Left of" } as const;
+  const bar = (edge: Edge, cls: string, title: string) => (
+    <button
+      type="button"
+      className={`pin-bar ${cls}${pins[edge] ? " on" : ""}`}
+      disabled={readOnly}
+      title={pins[edge] ? `${title}: on ${lineLabel(pins[edge]!.to)} (click to unpin)` : `${title}: pin to the nearest line, where it is`}
+      onClick={() => toggle(edge)}
+    />
+  );
   return (
-    <>
-      <Row label="Stack" hint="a gap from another block, ink to ink; the box then follows">
-        <Select
-          value={value}
-          noneLabel="Free"
-          options={others.flatMap((o) =>
-            (Object.keys(words) as (keyof typeof words)[]).map((d) => ({
-              value: `${d}:${o.id}`,
-              label: `${words[d]} ${nodeLabel(o, project)}`,
-              group: nodeLabel(o, project),
-            })),
-          )}
-          disabled={readOnly}
-          onChange={(v) => {
-            if (!v) return write(undefined);
-            const i = v.indexOf(":");
-            const d = v.slice(0, i) as keyof typeof words;
-            write({ [d]: v.slice(i + 1), gap: stack?.gap ?? 2 } as Stack);
-          }}
-        />
-      </Row>
-      {stack && (
-        <Row label="">
-          <div className="field-grid">
-            <NumberField
-              label="Gap"
-              unit="u"
-              value={stack.gap ?? 2}
-              step={0.5}
-              min={-20}
-              max={20}
-              disabled={readOnly}
-              onChange={(g) => g !== undefined && write({ ...stack, gap: g })}
-            />
-            <FreeButton title="Unstack; the box stays where it is" disabled={readOnly} onClick={() => detachLayout([node.id], "stack")} />
-          </div>
-        </Row>
-      )}
-    </>
+    <div className="pin-diagram" aria-label="Pin edges">
+      <div className="pin-box">
+        {bar("top", "top", "Top")}
+        {bar("bottom", "bottom", "Bottom")}
+        {bar("left", "left", "Left")}
+        {bar("right", "right", "Right")}
+        {bar("cx", "cx", "Center")}
+        {bar("cy", "cy", "Middle")}
+      </div>
+    </div>
   );
 }
 
-function GroupRow({ nodes }: { nodes: BoxNode[] }) {
-  const slide = useActiveSlide();
+function RelationRow({ node, r, nodes }: { node: BoxNode; r: Relation; nodes: Node[] }) {
+  const project = useStudio((s) => s.project)!;
   const readOnly = useStudio((s) => s.readOnly);
-  const { patchLayout, groupSelection } = useStudio.getState();
-  const names = Object.keys(slide?.groups ?? {});
-  const cur = shared(nodes, (n) => n.layout?.group);
+  const { attach, detach, select } = useStudio.getState();
+  const name = (id: string) => {
+    const n = nodes.find((x) => x.id === id);
+    return n ? nodeLabel(n, project) : `${id} (missing)`;
+  };
+  const value = r.kind === "stack" ? r.gap : r.kind === "pin" || r.kind === "align" ? r.offset : null;
+  const setValue = (v: number | undefined) => {
+    if (v === undefined) return;
+    if (r.kind === "stack") attach(node.id, { ...r, gap: v });
+    else if (r.kind === "pin" || r.kind === "align") attach(node.id, { ...r, offset: v });
+  };
+  const anchor = r.kind === "stack" || r.kind === "align" ? r.node : null;
   return (
-    <Row label="Group" hint="a flow group lays its members out in a column or row (Cmd/Ctrl + G)">
-      <div className="field-grid">
-        <Select
-          value={cur === MIXED ? MIXED : cur}
-          noneLabel="None"
-          options={names.map((g) => ({ value: g, label: `${g} · ${slide!.groups![g].direction ?? "column"}` }))}
-          disabled={readOnly}
-          onChange={(v) =>
-            patchLayout(
-              nodes.map((n) => n.id),
-              (l) => ({ ...(l ?? {}), group: v ?? undefined }),
-            )
-          }
-        />
-        {nodes.length > 1 && !cur && (
-          <button type="button" className="btn small" disabled={readOnly} onClick={() => groupSelection("column")}>
-            Group
+    <li className="relation-row">
+      <Icon name={r.kind === "pin" ? "pin" : r.kind === "group" ? "group" : "link"} size={12} />
+      <span className="relation-text">
+        {relationLabel(r, name)}
+        {anchor && (
+          <button type="button" className="link-btn" title="Select it" onClick={() => select([anchor])}>
+            →
           </button>
         )}
-      </div>
-    </Row>
+      </span>
+      {r.kind === "pin" && (
+        <Select<Pin["to"]>
+          value={r.to}
+          options={PIN_LINES.map((to) => ({ value: to, label: lineLabel(to) }))}
+          disabled={readOnly}
+          onChange={(to) => to && attach(node.id, { ...r, to })}
+        />
+      )}
+      {value !== null && (
+        <NumberField label={r.kind === "stack" ? "Gap" : "Off"} unit="u" value={value} step={0.5} min={-40} max={40} disabled={readOnly} onChange={setValue} />
+      )}
+      {r.kind !== "group" && (
+        <IconButton
+          icon="unlink"
+          title="Detach: the block stays where it is"
+          size={12}
+          disabled={readOnly}
+          onClick={() => detach(node.id, r)}
+        />
+      )}
+    </li>
+  );
+}
+
+/** "+ Attach to…": a stack or a shared edge with another block, measured where the blocks are. */
+function AttachMenu({ node, others }: { node: BoxNode; others: BoxNode[] }) {
+  const project = useStudio((s) => s.project)!;
+  const guide = useStudio((s) => s.guide);
+  const snap = useStudio((s) => s.snap);
+  const readOnly = useStudio((s) => s.readOnly);
+  const { attach } = useStudio.getState();
+  const geo = useGeometry();
+  const u = layoutGuide(project, guide).u;
+  const round = snap ? 1 : 0;
+  if (!others.length) return null;
+  return (
+    <Menu
+      trigger={(toggle) => (
+        <button type="button" className="btn small" disabled={readOnly} onClick={toggle} title="Attach this block to another one, where it is">
+          <Icon name="link" size={12} /> Attach to…
+        </button>
+      )}
+    >
+      {(close) =>
+        others.map((o) => {
+          const me = geo(node);
+          const it = geo(o);
+          const dir = naturalStackDir(me.rect, it.rect);
+          const axisOfDir = dir === "below" || dir === "above" ? "y" : "x";
+          return (
+            <div key={o.id} className="menu-group">
+              <div className="menu-label">{nodeLabel(o, project)}</div>
+              <MenuItem
+                hint="where it is"
+                onClick={() => {
+                  attach(node.id, stackHere(dir, o.id, me, it, u, round));
+                  close();
+                }}
+              >
+                {DIR_LABELS[dir]} it
+              </MenuItem>
+              {(["left", "center", "right", "top", "middle", "bottom"] as AlignTo["edge"][])
+                .filter((e) => axisOf(e) !== axisOfDir)
+                .map((e) => (
+                  <MenuItem
+                    key={e}
+                    hint="share the edge"
+                    onClick={() => {
+                      attach(node.id, alignHere(e, o.id, me.rect, it.rect, u, round));
+                      close();
+                    }}
+                  >
+                    {ALIGN_LABELS[e]}
+                  </MenuItem>
+                ))}
+            </div>
+          );
+        })
+      }
+    </Menu>
   );
 }
 
@@ -235,22 +209,62 @@ export function LayoutInspector({ nodes }: { nodes: BoxNode[] }) {
   const slide = useActiveSlide();
   const project = useStudio((s) => s.project);
   const readOnly = useStudio((s) => s.readOnly);
-  const { patchLayout } = useStudio.getState();
+  const { patchLayout, groupSelection, detachLayout } = useStudio.getState();
+  const all = slideNodes(project, slide);
   const single = nodes.length === 1 ? nodes[0] : null;
-  const others = slideNodes(project, slide).filter((n): n is BoxNode => n.layer !== "render" && !nodes.some((s) => s.id === n.id));
-  const fit = shared(nodes, (n) => (n.layer === "type" ? n.layout?.fit === "text" : false));
+  const others = all.filter((n): n is BoxNode => n.layer !== "render" && !nodes.some((s) => s.id === n.id));
   const allText = nodes.every((n) => n.layer === "type");
+  const fits = nodes.every((n) => n.layout?.fit === "text");
+  const relations = single ? relationsOf(single).filter((r) => r.kind !== "fit") : [];
+  const anyHeld = nodes.some((n) => !!layoutSpecOf(n));
   return (
-    <Section title="Layout" defaultOpen={nodes.some((n) => n.layout || (n.layer === "type" && n.data.stack))}>
-      <div className="muted small">Relations resolve into the box; dragging a related block edits its offset or gap.</div>
-      <GroupRow nodes={nodes} />
-      <PinRows nodes={nodes} />
-      {single && <AlignRows node={single} others={others} />}
-      {single && <StackRows node={single} others={others} />}
+    <Section title="Layout" defaultOpen>
+      {single ? (
+        <>
+          <div className="layout-attach">
+            <PinDiagram node={single} />
+            <div className="layout-attach-side">
+              <div className="muted small">
+                Pin an edge to the nearest line, or attach to a block. Nothing moves: the relation is measured where the block is. On the
+                canvas, drag a knob on the block's edge.
+              </div>
+              <AttachMenu node={single} others={others} />
+            </div>
+          </div>
+          {relations.length > 0 ? (
+            <ul className="relation-list">
+              {relations.map((r) => (
+                <RelationRow key={relationKey(r)} node={single} r={r} nodes={all} />
+              ))}
+            </ul>
+          ) : (
+            <div className="muted small">Not attached: the block sits at its own box in every format.</div>
+          )}
+        </>
+      ) : (
+        <div className="hint-row">
+          <span className="muted small">{nodes.length} blocks selected.</span>
+          {nodes.length > 1 && !nodes.some((n) => n.layout?.group) && (
+            <>
+              <button type="button" className="btn small" disabled={readOnly} onClick={() => groupSelection("column")} title="Group as a column (⌘G)">
+                <Icon name="rows" size={12} /> Column
+              </button>
+              <button type="button" className="btn small" disabled={readOnly} onClick={() => groupSelection("row")} title="Group as a row">
+                <Icon name="columns" size={12} /> Row
+              </button>
+            </>
+          )}
+          {anyHeld && (
+            <button type="button" className="btn small ghost" disabled={readOnly} onClick={() => detachLayout(nodes.map((n) => n.id), "all")}>
+              Detach all
+            </button>
+          )}
+        </div>
+      )}
       {allText && (
         <Row label="Height" hint="the box follows the laid-out text">
           <Checkbox
-            checked={fit === MIXED ? MIXED : !!fit}
+            checked={fits}
             disabled={readOnly}
             label="Fit to text"
             onChange={(v) => patchLayout(nodes.map((n) => n.id), (l) => ({ ...(l ?? {}), fit: v ? "text" : undefined }))}

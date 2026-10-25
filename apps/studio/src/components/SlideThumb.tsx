@@ -1,7 +1,8 @@
 /**
  * A slide thumbnail. When a current render exists (the audit renders every slide into
  * cache/<hash>/slides/) it shows that PNG; otherwise a light schematic drawn from the document
- * (background, 2D boxes, text, the 3D subject's frame position), which is cheap enough for a rail.
+ * over the slide's scene: its newest render when the editor has one, else the backdrop color
+ * and the 3D subject's frame position. Cheap enough for a rail.
  */
 import { memo, useState } from "react";
 import { isAsset, isShape, type Asset, type Node, type Project, type Slide, type TypeNode } from "@xds/protocol";
@@ -9,8 +10,8 @@ import { effectiveNodes, effectiveSize } from "@xds/editor-core";
 import { fileUrl } from "../api";
 import { ShapeSvg, shapeStyle } from "../stage/shapes";
 import { stackUnit } from "../stage/TypeLayer";
-import { bandFor, slideBaseColor } from "../stage/typeStyle";
-import { colorHex, effectiveCamera, layerOrder } from "../store";
+import { bandFor } from "../stage/typeStyle";
+import { backdropHex, colorHex, effectiveCamera, layerOrder, useStudio } from "../store";
 
 export const SlideThumb = memo(function SlideThumb({
   project,
@@ -29,6 +30,7 @@ export const SlideThumb = memo(function SlideThumb({
   const scale = width / W;
   const height = Math.round(H * scale);
   const [failed, setFailed] = useState<string | null>(null);
+  const scene = useStudio((s) => s.scenes[slide.id]?.image ?? null);
   const png = cachedHash ? `/api/files/cache/${cachedHash}/slides/${index + 1}-${encodeURIComponent(slide.id)}.png` : null;
 
   if (png && failed !== png) {
@@ -39,17 +41,19 @@ export const SlideThumb = memo(function SlideThumb({
     );
   }
 
-  const order = layerOrder(project);
+  const order = layerOrder();
   const nodes = effectiveNodes(project, slide).filter((n) => !n.hidden);
   const sorted = [...nodes].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
   const cam = effectiveCamera(slide);
   const assets = new Map<string, Asset>((project.assets ?? []).map((a) => [a.id, a]));
-  const base = slideBaseColor(project, slide);
+  const base = backdropHex(project, slide);
 
   return (
     <div className="thumb" style={{ width, height, background: base ?? "#222" }}>
+      {scene?.url && <img className="thumb-scene" src={scene.url} alt="" width={width} height={height} draggable={false} />}
       {sorted.map((n) => {
         if (n.layer === "render") {
+          if (scene) return null;
           if (cam.mode !== "frame") return <div key={n.id} className="thumb-subject" style={{ left: "40%", top: "35%", width: "20%", height: "35%" }} />;
           const h = cam.height;
           const w = Math.min(60, h * 0.6 * (H / W));
@@ -70,7 +74,6 @@ export const SlideThumb = memo(function SlideThumb({
           opacity: b.opacity ?? 1,
           transform: b.rotation ? `rotate(${b.rotation}deg)` : undefined,
         };
-        if (n.layer === "ground") return <div key={n.id} className="thumb-ground" style={style} />;
         if (n.layer === "image") {
           if (isShape(n.data)) {
             const u = stackUnit(project);

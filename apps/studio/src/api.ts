@@ -2,7 +2,7 @@
  * Typed client for the local HTTP API (xds/api.py). Every call returns the payload of
  * `{ ok: true, ...payload }` or throws an `ApiError`.
  */
-import type { Format, Project } from "@xds/protocol";
+import type { Format, Project, SceneMeta } from "@xds/protocol";
 import type {
   AuditResponse,
   ExportEntry,
@@ -17,7 +17,7 @@ import type {
   Snapshot,
 } from "./types";
 
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 export class ApiError extends Error {
   code: string;
@@ -95,8 +95,12 @@ export const api = {
   export: (format: "png" | "pdf", force = false, target?: string) =>
     request<ExportResponse>("POST", "/api/export", { format, force, ...(target ? { target } : {}) }),
   exports: () => request<{ exports: ExportEntry[] }>("GET", "/api/exports"),
-  starters: () => request<{ designs: string[] }>("GET", "/api/starters"),
-  addDesign: (starter: string) => request<{ id: string }>("POST", "/api/designs/add", { starter }),
+  /**
+   * A slide's scene, rendered by Blender (or from its cache): EEVEE `preview` while editing,
+   * Cycles `final` at rest. With `project` the unsaved document renders, else the saved file.
+   */
+  scene: (body: { slideId: string; quality: SceneQuality; project?: Project }) =>
+    request<SceneResponse>("POST", "/api/scene", body),
   importModel: (file: File | Blob, id: string, opts: { name?: string; slide?: string; replace?: boolean } = {}) => {
     const fd = new FormData();
     fd.set("file", file, file instanceof File ? file.name : "model.glb");
@@ -126,7 +130,13 @@ export const api = {
   fetchFonts: (family: string) => request<{ fonts: unknown[] }>("POST", "/api/fonts/fetch", { family }),
 };
 
-/** A device model that ships with xds; projects reference it by `path` (`xds:…`), never copy it. */
+export type SceneQuality = "preview" | "final";
+
+/** `POST /api/scene`: the render (`url` null: a flat backdrop, nothing drawn), or superseded by a newer request. */
+export type SceneResponse =
+  | { superseded: true }
+  | { superseded?: false; key: string; quality: SceneQuality; url: string | null; meta: SceneMeta; cached: boolean };
+
 export type LayoutMode = "fill" | "replace" | "new";
 
 /** A shipped slide layout (docs/layouts.md), as `GET /api/layouts` lists it. */
@@ -153,6 +163,7 @@ export interface LayoutReport {
   written: boolean;
 }
 
+/** A device model that ships with xds; projects reference it by `path` (`xds:…`), never copy it. */
 export interface LibraryModel {
   id: string;
   path: string;
@@ -180,11 +191,6 @@ export function fileUrl(path: string, hash?: string): string {
   return `/api/files/${clean}${hash ? `?h=${encodeURIComponent(hash)}` : ""}`;
 }
 
-/** URL of a screen's rendered PNG for the current source hash. */
-export function screenUrl(screenId: string, hash: string): string {
-  return `/api/screens/${encodeURIComponent(screenId)}.png?h=${encodeURIComponent(hash)}`;
-}
-
 /** Subscribe to /api/events. Returns an unsubscribe function. EventSource reconnects by itself. */
 export function subscribe(onEvent: (e: ServerEvent) => void): () => void {
   const es = new EventSource("/api/events");
@@ -198,6 +204,7 @@ export function subscribe(onEvent: (e: ServerEvent) => void): () => void {
   es.addEventListener("changed", (m) => onEvent({ type: "changed", ...parse(m as MessageEvent) }));
   es.addEventListener("progress", (m) => onEvent({ type: "progress", ...parse(m as MessageEvent) }));
   es.addEventListener("project", (m) => onEvent({ type: "project", ...parse(m as MessageEvent) }));
+  es.addEventListener("scene", (m) => onEvent({ type: "scene", ...parse(m as MessageEvent) }));
   es.onopen = () => onEvent({ type: "open" });
   es.onerror = () => onEvent({ type: "error" });
   return () => es.close();

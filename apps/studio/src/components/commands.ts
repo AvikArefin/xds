@@ -1,5 +1,5 @@
 /**
- * Commands that change project files on the server (designs/add, models/import, fonts/fetch).
+ * Commands that change project files on the server (models/import, models/library, fonts/fetch, layouts/apply).
  * They need a saved document: save first, run, then reload from disk.
  */
 import { api, type LayoutMode, type LibraryModel } from "../api";
@@ -40,14 +40,6 @@ export async function applyLayout(id: string, mode: LayoutMode) {
     roles.length ? `roles added: ${roles.join(", ")}` : "",
   ].filter(Boolean);
   s.notify(rep.notes.length ? "warning" : "success", `${parts.join(" · ")}.${rep.notes.length ? ` ${rep.notes[0]}` : ""}`);
-}
-
-export async function addStarterBackground(starter: string) {
-  const r = await serverCommand("Adding a background design", () => api.addDesign(starter));
-  if (!r) return;
-  const st = useStudio.getState();
-  if (st.mode !== "ground") st.setMode("ground");
-  useStudio.getState().addBackground(r.id);
 }
 
 /** Put a library model on this slide: the project references it once, then reuses its object. */

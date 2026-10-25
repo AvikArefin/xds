@@ -4,17 +4,18 @@ import { applyEdit, applyEdits, setPath } from "./edits";
 
 function project(): Project {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     id: "p",
     name: "P",
     format: { preset: "instagram-portrait", width: 1080, height: 1350 },
     brand: { colors: [{ name: "paper", hex: "#ffffff" }], typography: {} },
+    backdrop: { kind: "solid", color: "paper" },
     screens: [{ id: "home", path: "screens/home/index.html", width: 390, height: 844 }],
     slides: [
       {
         id: "s1",
         nodes: [
-          { id: "bg", layer: "ground", box: { x: 0, y: 0, w: 100, h: 100 }, data: { design: "sweep" } },
+          { id: "bg", layer: "image", box: { x: 0, y: 0, w: 100, h: 100 }, data: { shape: "rect", stroke: { width: 0.5 } } },
           {
             id: "title",
             layer: "type",
