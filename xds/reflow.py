@@ -5,7 +5,8 @@ leaves every px type size out of its new band. Reflow re-projects each 2D box **
 content area** (the canvas inside the margins, which the new format derives afresh), keeps images
 and shapes at their aspect ratio, and rescales explicit px type sizes by the ratio of the new
 level band default to the old. What is already format-relative is left alone: `scale` factors,
-stack gaps (in u), pins (the layout engine re-resolves them), `place` and the camera, rotation.
+stack gaps (in u), pins (the layout engine re-resolves them), rotation. The scene is Blender's:
+it renders at the new size, framed by its own camera.
 
 `reflow(doc, target)` is pure: it returns the new document and a report of what moved. The CLI
 writes it through the validated save path (a format change is a big save, so the snapshot is
@@ -83,7 +84,7 @@ def reflow(doc: dict[str, Any], target: Format) -> tuple[dict[str, Any], dict[st
         for node in slide.get("nodes") or []:
             layer = node.get("layer")
             box = node.get("box")
-            if layer == "render" or not isinstance(box, dict):
+            if not isinstance(box, dict):
                 continue
             keep_aspect = layer == "image"
             new = _reproject(box, src, dst, sw, sh, dw, dh, keep_aspect)

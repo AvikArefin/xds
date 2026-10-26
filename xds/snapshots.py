@@ -1,7 +1,10 @@
 """Snapshots: copies of a project's source text under `.snapshots/`, to restore from.
 
-A snapshot holds `project.json` and the text sources that go with it (`screens/`),
-never the assets, fonts or models (those are referenced and rarely change). One is taken:
+A snapshot holds `project.json`, the text sources that go with it (`screens/`) and the scene
+files (`*.blend`), never the assets or fonts (those are referenced and rarely change). A scene
+file is megabytes and changes far less often than project.json, so each version of one is kept
+once, in `.snapshots/blobs/<hash>.blend`, and a snapshot records which it holds (`scenes.json`).
+One is taken:
 
 - by hand: `xds snapshot PROJECT --label "before the big rewrite"`;
 - automatically, before a **big save** replaces project.json: a format change, a slide added or
@@ -26,6 +29,8 @@ SNAPSHOT_DIR = ".snapshots"
 MIGRATE_BACKUP_DIR = ".migrate-backup"
 RECORD_FILE = "snapshot.json"
 COPIED_DIRS = ("screens",)
+BLOBS = "blobs"
+SCENES_FILE = "scenes.json"
 # Restored when a snapshot holds them: an older snapshot or a migrate backup brings its designs
 # back with its project.json, so `xds migrate` can read the backgrounds it turns into backdrops.
 LEGACY_DIRS = ("designs",)
@@ -173,6 +178,7 @@ def take(root: Path, *, label: str | None = None, reason: str = "manual") -> dic
     for sub in COPIED_DIRS:
         if (root / sub).is_dir():
             shutil.copytree(root / sub, d / sub, ignore=shutil.ignore_patterns(".*"))
+    _keep_scenes(root, d)
     rec = {"id": d.name, "createdAt": now.isoformat(timespec="seconds"), "label": label,
            "reason": reason, "summary": summarize(_read(src))}
     (d / RECORD_FILE).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -191,11 +197,51 @@ def prune(root: Path, keep: int | None = None) -> list[str]:
     for r in auto[keep:]:
         shutil.rmtree(root / SNAPSHOT_DIR / r["id"], ignore_errors=True)
         gone.append(r["id"])
+    _drop_unused_blobs(root)
     return gone
 
 
+def _scene_files(root: Path) -> list[Path]:
+    from .project import source_files
+
+    return [p for p in source_files(root) if p.suffix == ".blend"]
+
+
+def _keep_scenes(root: Path, d: Path) -> None:
+    """Record the scene files in snapshot `d`, storing each version once among the blobs."""
+    from .project import file_hash
+
+    files = {}
+    for f in _scene_files(root):
+        h = file_hash(f)[:24]
+        blob = root / SNAPSHOT_DIR / BLOBS / f"{h}.blend"
+        if not blob.is_file():
+            blob.parent.mkdir(parents=True, exist_ok=True)
+            tmp = blob.with_name(f".{blob.name}.tmp")
+            shutil.copy2(f, tmp)
+            tmp.replace(blob)
+        files[f.relative_to(root).as_posix()] = blob.name
+    if files:
+        (d / SCENES_FILE).write_text(json.dumps(files, indent=2) + "\n", encoding="utf-8")
+
+
+def _drop_unused_blobs(root: Path) -> None:
+    blobs = root / SNAPSHOT_DIR / BLOBS
+    if not blobs.is_dir():
+        return
+    used = set()
+    for d in (root / SNAPSHOT_DIR).iterdir():
+        held = _read(d / SCENES_FILE) if d.is_dir() else None
+        if isinstance(held, dict):
+            used |= set(held.values())
+    for blob in blobs.glob("*.blend"):
+        if blob.name not in used:
+            blob.unlink()
+
+
 def restore(root: Path, snapshot_id: str) -> dict[str, Any]:
-    """Put a snapshot back (project.json, screens/), after snapshotting the current state."""
+    """Put a snapshot back (project.json, screens/, the scene files), after snapshotting the
+    current state."""
     from .project import PROJECT_FILE, find_root, project_file_hash, source_hash, write_atomic
 
     root = find_root(root)
@@ -212,6 +258,19 @@ def restore(root: Path, snapshot_id: str) -> dict[str, Any]:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(f, target)
                     files += 1
+    held = _read(d / SCENES_FILE)
+    for rel, blob in (held.items() if isinstance(held, dict) else []):
+        src = root / SNAPSHOT_DIR / BLOBS / blob
+        if src.is_file():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(f".{target.name}.restoring")
+            shutil.copy2(src, tmp)
+            tmp.replace(target)
+            files += 1
+    for blend in d.glob("*.blend"):  # a migrate backup keeps the scene file it replaced
+        shutil.copy2(blend, root / blend.name)
+        files += 1
     return {"restored": rec, "safety": safety, "files": files,
             "hash": source_hash(root), "fileHash": project_file_hash(root)}
 
@@ -225,6 +284,7 @@ def delete(root: Path, snapshot_id: str) -> dict[str, Any]:
         raise XdsError("MIGRATE_BACKUP", "migrate backups are kept; delete the folder by hand if you must",
                        status=400)
     shutil.rmtree(d)
+    _drop_unused_blobs(root)
     return {"deleted": snapshot_id}
 
 

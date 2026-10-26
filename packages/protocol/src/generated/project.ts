@@ -12,7 +12,7 @@ export interface XdsSchema {
  * via the `definition` "Project".
  */
 export interface Project {
-  schemaVersion?: 4;
+  schemaVersion?: 5;
   id: string;
   name: string;
   description?: string;
@@ -23,11 +23,7 @@ export interface Project {
   fonts?: FontFile[];
   assets?: Asset[];
   screens?: Screen[];
-  materials?: Material[];
-  objects?: SceneObject[];
-  backdrop: Backdrop;
-  lighting?: Lighting;
-  render?: RenderSettings;
+  blend?: string;
   rules?: RuleOverrides;
   master?: Master;
   /**
@@ -150,7 +146,7 @@ export interface FontFile {
 export interface Asset {
   id: string;
   path: string;
-  kind: "image" | "svg" | "model";
+  kind: "image" | "svg";
 }
 /**
  * A UI mockup (an HTML page) rendered to a texture and shown on a device's screen mesh.
@@ -178,100 +174,6 @@ export interface SafeArea {
   left?: number;
 }
 /**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Material".
- */
-export interface Material {
-  id: string;
-  name: string;
-  color: string;
-  metalness?: number;
-  roughness?: number;
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "SceneObject".
- */
-export interface SceneObject {
-  id: string;
-  name: string;
-  kind: "model" | "box" | "sphere" | "cylinder" | "torus" | "plane";
-  asset?: string;
-  params?: {
-    [k: string]: number;
-  };
-  material?: string;
-  pose?: Pose;
-}
-/**
- * Meters, Euler degrees (XYZ), non-zero scale. Y is up, the floor is y = 0.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Pose".
- */
-export interface Pose {
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  position?: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  rotation?: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  scale?: [number, number, number];
-}
-/**
- * What the scene stands in front of (lighting-and-backdrops §4). The renderer draws it with
- * the 3D: there is no separate background layer.
- *
- * - `solid`: a flat color, exact to the hex, with the products' shadows falling on it
- *   (`shadow`, default on);
- * - `sweep`: a seamless studio paper roll (a cyclorama) in `color`, curving up from a floor in
- *   `floor` (default: `color`), lit by the slide's light, so it shades and catches real shadows.
- *
- * Colors are brand tokens or `#rrggbb`.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Backdrop".
- */
-export interface Backdrop {
-  kind?: "solid" | "sweep";
-  color: string;
-  floor?: string;
-  shadow?: boolean;
-}
-/**
- * The complete description of a slide's light (see lighting-and-backdrops.md). Shadows are
- * real: the scene renderer casts them from the look's softboxes.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Lighting".
- */
-export interface Lighting {
-  look?: "softbox" | "contrast" | "rim" | "bright";
-  angle?: number;
-  elevation?: number;
-  brightness?: number;
-  tint?: string;
-}
-/**
- * How hard the final scene render works (Cycles): samples per pixel and denoising. Previews
- * while you edit always use the fast engine.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "RenderSettings".
- */
-export interface RenderSettings {
-  samples?: number;
-  denoise?: boolean;
-}
-/**
  * Per-project audit tuning: threshold values by name, and rules switched off.
  *
  * This interface was referenced by `XdsSchema`'s JSON-Schema
@@ -292,7 +194,7 @@ export interface RuleOverrides {
  * via the `definition` "Master".
  */
 export interface Master {
-  nodes?: (ImageNode | TypeNode | RenderNode)[];
+  nodes?: (ImageNode | TypeNode)[];
 }
 /**
  * This interface was referenced by `XdsSchema`'s JSON-Schema
@@ -538,154 +440,20 @@ export interface Plate {
   stroke?: Stroke;
 }
 /**
- * No 2D box: the 3D layer covers the slide; position comes from pose and camera.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "RenderNode".
- */
-export interface RenderNode {
-  id: string;
-  name?: string;
-  hidden?: boolean;
-  exceptions?: Exception[];
-  variants?: {
-    [k: string]: {
-      [k: string]: unknown;
-    };
-  };
-  layer: "render";
-  data: RenderData;
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "RenderData".
- */
-export interface RenderData {
-  object: string;
-  pose?: Pose;
-  place?: Place;
-  parts?: {
-    [k: string]: PartPose;
-  };
-  animation?: AnimationFrame;
-  screens?: {
-    [k: string]: string;
-  };
-}
-/**
- * Put this object on the canvas by percentage, like a frame camera does for the whole subject:
- * its center at (x, y) % and its height `height` % of the canvas height. The object is moved
- * and scaled to land there; the camera's yaw, pitch and fov still set the view.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Place".
- */
-export interface Place {
-  x?: number;
-  y?: number;
-  height?: number;
-}
-/**
- * Relative to the part's rest pose: degrees about its own pivot, meters in parent space.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "PartPose".
- */
-export interface PartPose {
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  rotate?: [unknown, unknown, unknown];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  move?: [unknown, unknown, unknown];
-  hidden?: boolean;
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "AnimationFrame".
- */
-export interface AnimationFrame {
-  clip: string;
-  time: number;
-}
-/**
  * This interface was referenced by `XdsSchema`'s JSON-Schema
  * via the `definition` "Slide".
  */
 export interface Slide {
   id: string;
   name?: string;
-  lighting?: LightingOverride;
-  backdrop?: BackdropOverride;
-  camera?: FrameCamera | FreeCamera;
-  nodes?: (ImageNode | TypeNode | RenderNode)[];
+  scene: string;
+  blend?: string;
+  nodes?: (ImageNode | TypeNode)[];
   exceptions?: Exception[];
   groups?: {
     [k: string]: Group;
   };
   master?: boolean | string[];
-}
-/**
- * `Slide.lighting`: overrides `project.lighting` field by field.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "LightingOverride".
- */
-export interface LightingOverride {
-  look?: "softbox" | "contrast" | "rim" | "bright";
-  angle?: number;
-  elevation?: number;
-  brightness?: number;
-  tint?: string;
-}
-/**
- * `Slide.backdrop`: overrides `project.backdrop` field by field.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "BackdropOverride".
- */
-export interface BackdropOverride {
-  kind?: "solid" | "sweep";
-  color?: string;
-  floor?: string;
-  shadow?: boolean;
-}
-/**
- * Place the subject by canvas percentage; the camera follows.
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "FrameCamera".
- */
-export interface FrameCamera {
-  mode?: "frame";
-  x?: number;
-  y?: number;
-  height?: number;
-  yaw?: number;
-  pitch?: number;
-  fov?: number;
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "FreeCamera".
- */
-export interface FreeCamera {
-  mode: "free";
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  position: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  target: [number, number, number];
-  fov: number;
 }
 /**
  * A flow group (data-models §2.5b): its members (nodes whose `layout.group` names it, in
@@ -702,8 +470,7 @@ export interface Group {
   pin?: Pins;
 }
 /**
- * What the scene renderer reports next to the PNG it wrote (`cache/scene/<key>.json`): where
- * each render node landed, so the editor can pick and outline objects without a 3D engine.
+ * What the scene renderer reports next to the PNG it wrote (`cache/scene/<key>.json`).
  *
  * This interface was referenced by `XdsSchema`'s JSON-Schema
  * via the `definition` "SceneMeta".
@@ -711,57 +478,15 @@ export interface Group {
 export interface SceneMeta {
   width: number;
   height: number;
-  engine: "eevee" | "cycles" | "none";
+  scene: string;
+  engine: string;
   scale: number;
   seconds: number;
-  camera?: SceneCamera;
-  nodes: {
-    [k: string]: SceneOutline;
+  transparent?: boolean;
+  screens?: {
+    [k: string]: string;
   };
-  floor?: number;
-}
-/**
- * The camera a scene was rendered with, in xds space (Y up): a look-at camera plus the
- * projection shift as a fraction of the view (x right, y down).
- *
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "SceneCamera".
- */
-export interface SceneCamera {
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  position: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  target: [number, number, number];
-  fov: number;
-  /**
-   * @minItems 2
-   * @maxItems 2
-   */
-  offset: [number, number];
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "SceneOutline".
- */
-export interface SceneOutline {
-  rect: Rect;
-  hull: [number, number][];
-}
-/**
- * This interface was referenced by `XdsSchema`'s JSON-Schema
- * via the `definition` "Rect".
- */
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  warnings?: string[];
 }
 /**
  * This interface was referenced by `XdsSchema`'s JSON-Schema
@@ -797,6 +522,16 @@ export interface MeasuredNode {
   decorative?: boolean;
   inkPolygon?: [number, number][];
   treated?: boolean;
+}
+/**
+ * This interface was referenced by `XdsSchema`'s JSON-Schema
+ * via the `definition` "Rect".
+ */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 /**
  * This interface was referenced by `XdsSchema`'s JSON-Schema

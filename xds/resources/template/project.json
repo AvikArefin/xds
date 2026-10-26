@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "id": "untitled",
   "name": "Untitled",
   "description": "",
@@ -11,10 +11,8 @@
   "fonts": [],
   "assets": [],
   "screens": [],
-  "materials": [],
-  "objects": [],
-  "backdrop": { "kind": "solid", "color": "paper" },
+  "blend": "scene.blend",
   "slides": [
-    { "id": "s1", "name": "Slide 1", "nodes": [] }
+    { "id": "s1", "name": "Slide 1", "scene": "s1", "nodes": [] }
   ]
 }

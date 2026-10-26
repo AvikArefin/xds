@@ -15,9 +15,7 @@ import numpy as np
 from PIL import Image
 
 from ..models import (
-    FRAME_DEFAULTS,
     Edit,
-    FrameCamera,
     MeasuredNode,
     Project,
     Slide,
@@ -113,10 +111,6 @@ class MeasuredSlide:
     @property
     def image_nodes(self) -> list[MeasuredNode]:
         return [n for n in self.measure.nodes if n.layer == "image"]
-
-    @property
-    def render_nodes(self) -> list[MeasuredNode]:
-        return [n for n in self.measure.nodes if n.layer == "render"]
 
     @staticmethod
     def line_rects(node: MeasuredNode) -> list[R]:
@@ -252,17 +246,6 @@ class MeasuredSlide:
         return patch if patch.size else None
 
     # --- fixes -----------------------------------------------------------------------------
-    def camera(self) -> dict[str, float] | None:
-        """The frame camera's effective values, or None for a free camera."""
-        cam = self.slide.camera
-        if cam is None:
-            return dict(FRAME_DEFAULTS)
-        if isinstance(cam, FrameCamera):
-            vals = dict(FRAME_DEFAULTS)
-            vals.update({k: v for k, v in cam.model_dump().items() if k in vals and v is not None})
-            return vals
-        return None
-
     def move_fix(self, node_id: str, dx: float = 0.0, dy: float = 0.0) -> str:
         """A concrete edit that moves a 2D node by (dx, dy) px: its box.x/box.y (a stacked block's
         gap along its stack axis)."""

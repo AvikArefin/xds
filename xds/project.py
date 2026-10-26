@@ -1,7 +1,8 @@
 """Load, check, hash, save and watch a project directory.
 
 The gate: every load, save, audit and export validates `project.json` with the Pydantic models
-and then checks references between its parts (roles, assets, objects, screens, colors, paths).
+and then checks references between its parts (roles, assets, screens, colors, paths, the
+scene files).
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from .models import (
     Finding,
     ImageNode,
     Project,
-    RenderNode,
     ShapeData,
     TypeNode,
     apply_variant,
@@ -40,6 +40,7 @@ SHAPE_PARAMS: dict[str, tuple[str, ...]] = {
 
 PROJECT_FILE = "project.json"
 SOURCE_DIRS = ("screens", "assets", "fonts")
+SCENES_DIR = "scenes"  # a slide's own .blend lives here; the project's is at the root
 HASH_LENGTH = 16
 RESOURCES = Path(__file__).parent / "resources"
 
@@ -47,10 +48,8 @@ RESOURCES = Path(__file__).parent / "resources"
 STRUCTURAL_RULES = frozenset({
     "INVALID_JSON", "SCHEMA_INVALID", "MIGRATION_NEEDED", "PATH_ESCAPE", "PATH_LOCATION",
     "MISSING_FILE", "UNKNOWN_FORMAT", "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE",
-    "UNKNOWN_ASSET", "ASSET_KIND", "UNKNOWN_MATERIAL", "UNKNOWN_OBJECT",
-    "UNKNOWN_SCREEN", "NOT_A_MODEL", "UNKNOWN_RULE", "UNKNOWN_THRESHOLD", "NOT_WAIVABLE",
-    "UNKNOWN_PART", "UNKNOWN_CLIP", "PART_OUT_OF_RANGE", "MODEL_INVALID",
-    "SCREEN_ASPECT_MISMATCH", "STACK_ANCHOR", "STACK_CYCLE", "VARIANT_INVALID",
+    "UNKNOWN_ASSET", "UNKNOWN_SCREEN", "UNKNOWN_RULE", "UNKNOWN_THRESHOLD", "NOT_WAIVABLE",
+    "SCENE_FILE", "NO_SCENE_FILE", "UNKNOWN_SCENE", "STACK_ANCHOR", "STACK_CYCLE", "VARIANT_INVALID",
 })
 
 
@@ -97,16 +96,32 @@ def resolve_asset(root: Path, rel: str) -> Path:
 # --- hashing ---------------------------------------------------------------------------------
 
 def source_files(root: Path) -> list[Path]:
-    """The files the source hash covers: project.json, screens/, assets/, fonts/."""
+    """The files the source hash covers: project.json, screens/, assets/, fonts/, and the scene
+    files (`*.blend` at the root and in scenes/; Blender's `.blend1` backups are not sources)."""
     files = [root / PROJECT_FILE] if (root / PROJECT_FILE).exists() else []
     for d in SOURCE_DIRS:
         base = root / d
         if base.is_dir():
             files += [p for p in base.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    files += [p for p in root.glob("*.blend") if p.is_file()]
+    if (root / SCENES_DIR).is_dir():
+        files += [p for p in (root / SCENES_DIR).rglob("*.blend") if p.is_file() and not p.name.startswith(".")]
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
 
 
+_hashes: dict[tuple[str, int, int], str] = {}
+
+
 def file_hash(path: Path) -> str:
+    """sha256 of a file, memoized by path, size and mtime (scene files are megabytes)."""
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _hashes:
+        _hashes[key] = _sha256(path)
+    return _hashes[key]
+
+
+def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -155,6 +170,14 @@ def source_hash(root: Path) -> str:
     files project.json references (dataflow §8)."""
     lines = [f"{p.relative_to(root).as_posix()}:{file_hash(p)}" for p in source_files(root)]
     lines += library_refs(_raw_or_none(root))
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:HASH_LENGTH]
+
+
+def scene_hash(root: Path) -> str:
+    """Hash of what the slides' scenes are drawn from besides project.json: the scene files and
+    the screen pages. The editor re-renders the scene when it changes (Blender saved a file)."""
+    files = [p for p in source_files(root) if p.suffix == ".blend" or p.relative_to(root).parts[0] == "screens"]
+    lines = [f"{p.relative_to(root).as_posix()}:{file_hash(p)}" for p in files]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:HASH_LENGTH]
 
 
@@ -271,9 +294,6 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
     colors = {c.name for c in p.brand.colors}
     families = {f.family for f in p.fonts}
     assets = {a.id: a for a in p.assets}
-    objects = {o.id: o for o in p.objects}
-    materials = {m.id for m in p.materials}
-    screens = {s.id: s for s in p.screens}
 
     def color(token: str | None, path: str, **kw: Any) -> None:
         if token is not None and token not in colors:
@@ -293,7 +313,7 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
             out.append(_f("MISSING_FILE", path, f"'{rel}' does not exist."
                           + ((" Run `xds fonts fetch` to download it into the font library."
                               if under == "fonts" else
-                              " Run `xds model library` for the models xds ships.") if library else "")))
+                              " That file ships with xds; reinstall xds.") if library else "")))
             return None
         return target
 
@@ -311,35 +331,32 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
     for i, f in enumerate(p.fonts):
         file(f.path, f"fonts[{i}].path", "fonts")
     for i, a in enumerate(p.assets):
-        target = file(a.path, f"assets[{i}].path", "assets")
-        if target and a.kind == "model" and target.suffix.lower() != ".glb":
-            out.append(_f("ASSET_KIND", f"assets[{i}].path",
-                          f"Model asset '{a.id}' must be a .glb file.",
-                          "Import it with `xds model add`, which converts .gltf."))
+        file(a.path, f"assets[{i}].path", "assets")
     for i, s in enumerate(p.screens):
         file(s.path, f"screens[{i}].path", "screens")
-    if p.lighting:
-        color(p.lighting.tint, "lighting.tint")
+    def blend(rel: str, path: str, **kw: Any) -> None:
+        if not rel.lower().endswith(".blend"):
+            out.append(_f("SCENE_FILE", path, f"'{rel}' is not a .blend file.", **kw))
+            return
+        try:
+            target = resolve_inside(root, rel)
+        except XdsError as e:
+            out.append(_f("PATH_ESCAPE", path, e.message, **kw))
+            return
+        if not target.is_file():
+            out.append(_f("MISSING_FILE", path, f"The scene file '{rel}' does not exist.",
+                          "Point it at the project's .blend (`xds scene list` shows what it holds).", **kw))
 
-    def paint(value: str | None, path: str, **kw: Any) -> None:
-        """A backdrop color: a brand token or #rrggbb."""
-        if value is not None and p.color_hex(value) is None:
-            out.append(_f("UNKNOWN_COLOR", path, f"'{value}' is neither a brand color nor #rrggbb.",
-                          f"Use #rrggbb or one of: {', '.join(sorted(colors))}.", **kw))
-
-    paint(p.backdrop.color, "backdrop.color")
-    paint(p.backdrop.floor, "backdrop.floor")
-
-    for i, o in enumerate(p.objects):
-        if o.asset is not None:
-            a = assets.get(o.asset)
-            if a is None:
-                out.append(_f("UNKNOWN_ASSET", f"objects[{i}].asset", f"No asset '{o.asset}'."))
-            elif a.kind != "model":
-                out.append(_f("ASSET_KIND", f"objects[{i}].asset",
-                              f"Object '{o.id}' needs a model asset; '{a.id}' is {a.kind}."))
-        if o.material is not None and o.material not in materials:
-            out.append(_f("UNKNOWN_MATERIAL", f"objects[{i}].material", f"No material '{o.material}'."))
+    if p.blend:
+        blend(p.blend, "blend")
+    for si, slide in enumerate(p.slides):
+        if slide.blend:
+            blend(slide.blend, f"slides[{si}].blend", slide_id=slide.id)
+        elif not p.blend:
+            out.append(_f("NO_SCENE_FILE", f"slides[{si}].scene",
+                          f"Slide '{slide.id}' names scene '{slide.scene}' but no .blend holds it.",
+                          "Set `blend` on the project (or on the slide).", slide_id=slide.id))
+    out += _check_scenes(root, p)
 
     from .audit import registry  # rule names, for exceptions and rules overrides
 
@@ -374,11 +391,6 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
         out += _check_variants(nodes, sp, slide.id if slide is not None else None)
         if slide is not None:
             out += _check_layout(slide.nodes, sp, slide.id, slide.groups)
-            if slide.lighting:
-                color(slide.lighting.tint, f"{sp}.lighting.tint", slide_id=slide.id)
-            if slide.backdrop:
-                paint(slide.backdrop.color, f"{sp}.backdrop.color", slide_id=slide.id)
-                paint(slide.backdrop.floor, f"{sp}.backdrop.floor", slide_id=slide.id)
             exceptions(slide.exceptions, f"{sp}.exceptions", slide_id=slide.id)
         for ni, node in enumerate(nodes):
             np_ = f"{sp}.nodes[{ni}]"
@@ -411,23 +423,50 @@ def check_references(root: Path, p: Project, *, deep: bool = True) -> list[Findi
                 if a is None or a.kind not in ("image", "svg"):
                     out.append(_f("UNKNOWN_ASSET", f"{np_}.data.asset",
                                   f"'{node.data.asset}' is not an image or svg asset.", **kw))
-            elif isinstance(node, RenderNode):
-                o = objects.get(node.data.object)
-                if o is None:
-                    out.append(_f("UNKNOWN_OBJECT", f"{np_}.data.object",
-                                  f"No scene object '{node.data.object}'.", **kw))
-                for mesh, sid in (node.data.screens or {}).items():
-                    if sid not in screens:
-                        out.append(_f("UNKNOWN_SCREEN", f"{np_}.data.screens.{mesh}",
-                                      f"No screen '{sid}'.", "Add one with `xds screen add`.", **kw))
-                if (node.data.parts or node.data.animation or node.data.screens) and o and o.kind != "model":
-                    out.append(_f("NOT_A_MODEL", f"{np_}.data",
-                                  "parts, animation and screens need a model object.", **kw))
 
-    if deep:
-        from . import models3d
+    return out
 
-        out += models3d.check_project(root, p)
+
+def _check_scenes(root: Path, p: Project) -> list[Finding]:
+    """Each slide's scene and the screens it shows, against what Blender last reported about the
+    .blend (`scene.describe`'s cache). Without that report (the file was never rendered in this
+    version) the render checks it instead: the gate never starts Blender."""
+    from .scene import SCENE_DIR, fingerprint, renderer_version
+
+    out: list[Finding] = []
+    screens = {s.id for s in p.screens}
+    infos: dict[Path, Any] = {}
+    for si, slide in enumerate(p.slides):
+        rel = p.slide_blend(slide)
+        if rel is None:
+            continue
+        try:
+            path = resolve_inside(root, rel)
+        except XdsError:
+            continue
+        if not path.is_file():
+            continue
+        if path not in infos:
+            cache = root / SCENE_DIR / f"info-{fingerprint(path)}-{renderer_version()}.json"
+            try:
+                infos[path] = json.loads(cache.read_text()) if cache.is_file() else None
+            except ValueError:
+                infos[path] = None
+        info = infos[path]
+        if info is None:
+            continue
+        scene = next((s for s in info["scenes"] if s["name"] == slide.scene), None)
+        if scene is None:
+            out.append(_f("UNKNOWN_SCENE", f"slides[{si}].scene", f"{rel} has no scene '{slide.scene}'.",
+                          f"Its scenes: {', '.join(s['name'] for s in info['scenes'])}.", slide_id=slide.id))
+            continue
+        for obj, sid in scene["screens"].items():
+            if sid not in screens:
+                out.append(_f("UNKNOWN_SCREEN", f"slides[{si}].scene",
+                              f"In scene '{slide.scene}', object '{obj}' shows screen '{sid}', which the "
+                              "project does not have.",
+                              "Add it with `xds screen add`, or change the object's xds_screen property "
+                              "in Blender.", slide_id=slide.id))
     return out
 
 
@@ -470,8 +509,6 @@ def _check_layout(nodes: list[Any], sp: str, slide_id: str | None, groups: dict[
     # every relation that makes `a` depend on `b`, for the cycle check
     edges: dict[str, set[str]] = {}
     for ni, node in enumerate(nodes):
-        if isinstance(node, RenderNode):
-            continue
         layout = node.layout
         stack = layout.stack if layout else None
         stack_path = f"{sp}.nodes[{ni}].layout.stack"
@@ -637,6 +674,8 @@ def is_source_path(root: Path, path: Path) -> bool:
         return False
     if not rel.parts or rel.name.endswith(".tmp"):
         return False
+    if rel.suffix == ".blend":
+        return len(rel.parts) == 1 or rel.parts[0] == SCENES_DIR
     return rel.as_posix() == PROJECT_FILE or rel.parts[0] in SOURCE_DIRS
 
 

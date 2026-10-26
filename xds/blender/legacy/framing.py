@@ -1,4 +1,5 @@
-"""Auto-camera and per-object placement math (lighting-and-backdrops.md §3), in plain Python.
+"""Auto-camera and per-object placement math of v4 (only the v4→v5 migration uses it, scene.md
+§7), in plain Python.
 
 The renderer (`worker.py`, inside Blender) and the tests both import this module, so it uses
 nothing but the standard library. Everything here is in **xds space**: Y up, the floor is

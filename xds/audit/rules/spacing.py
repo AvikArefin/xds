@@ -185,7 +185,7 @@ def spacing_off_scale(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     px of a multiple of u. Gaps beyond the top of the spacing scale are open space, not rhythm.
     """
     largest = s.guide.spacing_scale[-1]
-    for a, b, gap in _stack([b for b in _layout_blocks(s) if b.layer != "render"]):
+    for a, b, gap in _stack(_layout_blocks(s)):
         if gap <= 0 or gap > largest:
             continue
         nearest = max(t.u, round(gap / t.u) * t.u)

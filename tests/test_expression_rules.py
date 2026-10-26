@@ -87,17 +87,6 @@ def test_extrude_direction(tmp_path):
     assert rules_of(c.run())["EXTRUDE_DIRECTION_MIXED"][0].nodes == ["b"]
 
 
-def test_extrude_against_light(tmp_path):
-    c = Case(tmp_path)
-    c.product(340, 900, 400, 400)
-    c.lighting = {"angle": 115}     # yaw 25 (default camera) + 90: the key comes from the right
-    big_word(c, "a", 100, treat={"extrude": {"depth": 2, "angle": 0}})     # falls to the right, into the light
-    f = rules_of(c.run())["EXTRUDE_AGAINST_LIGHT"][0]
-    assert f.severity == "info" and f.nodes == ["a"] and "right" in f.message
-    c.nodes[-1]["data"]["extrude"]["angle"] = 180
-    assert "EXTRUDE_AGAINST_LIGHT" not in rules_of(c.run())
-
-
 def test_radius_off_system(tmp_path):
     c = Case(tmp_path)
     c.text("tag", 64, 1200, ["SKEW-0003"], size=40, level="caption", widths=[300],

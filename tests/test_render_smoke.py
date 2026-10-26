@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from xds import browser, export
+from xds import browser, export, migrate, scenefile
 from xds import project as proj
 from xds.api import STUDIO_DIST
-from xds.models import SlideMeasure
+from xds.models import SceneMeta, SlideMeasure
 
-from .conftest import edit, has_blender
+from .conftest import has_blender
 
-EXAMPLE = Path(__file__).parent / "fixtures" / "example"
+EXAMPLE = Path(__file__).parent / "fixtures" / "example"   # a v4 project: migrating builds scene.blend
 
 pytestmark = [pytest.mark.skipif(not (STUDIO_DIST / "index.html").exists(), reason="needs a built studio (npm run build)"),
               pytest.mark.skipif(not has_blender(), reason="needs Blender (the scene renderer)")]
@@ -31,7 +31,10 @@ def example(tmp_path_factory):
                 fonts.fetch(root, family)
         except Exception as e:  # offline
             pytest.skip(f"the example's fonts could not be downloaded: {e}")
-    edit(root, lambda d: d.update(render={"samples": 8}))   # a quick final render
+    assert migrate.run(root)["ok"]
+    quick = root.parent / "quick.py"   # a quick final render
+    quick.write_text("import bpy\nfor s in bpy.data.scenes:\n    s.cycles.samples = 8\n")
+    scenefile.run(root, proj.load(root).project, quick, save=True)
     return root
 
 
@@ -42,8 +45,12 @@ def test_render_audit_export(example):
         assert s.png.exists()
         m = SlideMeasure.model_validate_json(s.measure.read_text())
         assert m.width > 0 and set(m.layers) == {"image", "type"}
-        assert any(n.layer == "render" for n in m.nodes)   # where Blender put the products
         assert all((result.cache_dir / p).exists() for p in m.layers.values())
+
+    # Blender rendered each slide's scene, with the phone's screen on it
+    metas = [SceneMeta.model_validate_json(f.read_text()) for f in (example / "cache" / "scene").glob("*.json")
+             if not f.name.startswith("info-")]
+    assert {m.scene for m in metas} >= {"s1", "s2"} and all(m.screens for m in metas if m.scene in ("s1", "s2"))
 
     report = export.audit(example)
     assert set(report.slides) == {s.slide_id for s in result.slides}

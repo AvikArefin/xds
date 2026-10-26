@@ -22,7 +22,7 @@ def test_conform_renames_fills_and_drops(blank):
     def mess(d):
         d["created_at"] = d.pop("createdAt")
         d["legacy"] = {"a": 1}
-        d["slides"][0]["camera"] = {"x": 30}
+        d["lighting"] = {"look": "rim"}
         d["slides"][0]["nodes"].append({"id": "g", "layer": "image",
                                         "box": {"x": 0, "y": 0, "w": 10, "h": 10, "skew": 3},
                                         "data": {"shape": "rect", "stroke": {"width": 0.5}}})
@@ -32,12 +32,12 @@ def test_conform_renames_fills_and_drops(blank):
     assert {"from": "created_at", "to": "createdAt"} in rep["renamed"]
     assert {"path": "legacy", "value": {"a": 1}} in rep["dropped"]
     assert {"path": "slides[0].nodes[0].box.skew", "value": 3} in rep["dropped"]
-    assert {"path": "slides[0].camera.mode", "value": "frame"} in rep["defaulted"]
+    assert {"path": "lighting", "value": {"look": "rim"}} in rep["dropped"]
     assert "-  \"legacy\"" in rep["diff"] or "legacy" in rep["diff"]
     backup = blank / rep["backup"]
     assert "legacy" in backup.read_text()
     doc = json.loads((blank / "project.json").read_text())
-    assert doc["slides"][0]["camera"]["mode"] == "frame" and "legacy" not in doc
+    assert "lighting" not in doc and "legacy" not in doc
     proj.Project.model_validate(doc)
 
 
@@ -65,7 +65,7 @@ def test_unknown_version_is_unresolved(blank):
     edit(blank, lambda d: d.update(schemaVersion="beta"))
     rep = migrate.run(blank)
     assert not rep["ok"] and "not a positive integer" in rep["unresolved"][0]["message"]
-    assert set(registry()) == {2, 3, 4}
+    assert set(registry()) == {2, 3, 4, 5}
     rep = migrate.run(blank, conform_only=True)
     assert not rep["ok"]
 
@@ -78,11 +78,11 @@ def test_steps_are_applied_in_order(blank, monkeypatch):
 
     monkeypatch.setattr(migrate, "registry",
                         lambda: {2: ("m0002_test", step), 3: ("m0003_test", lambda d, r: d),
-                                 4: ("m0004_test", lambda d, r: d)})
+                                 4: ("m0004_test", lambda d, r: d), 5: ("m0005_test", lambda d, r: d)})
     edit(blank, lambda d: (d.update(schemaVersion=1, title=d.pop("name"))))
     rep = migrate.run(blank)
-    assert rep["ok"] and rep["steps"] == ["m0002_test", "m0003_test", "m0004_test"] and rep["fromVersion"] == 1
-    assert json.loads((blank / "project.json").read_text())["schemaVersion"] == 4
+    assert rep["ok"] and rep["steps"] == ["m0002_test", "m0003_test", "m0004_test", "m0005_test"] and rep["fromVersion"] == 1
+    assert json.loads((blank / "project.json").read_text())["schemaVersion"] == 5
 
 
 def test_alias_choices_rename():

@@ -135,8 +135,6 @@ def cmd_guide(a: argparse.Namespace, out: Out) -> int:
         text += "\n\nslide " + a.slide + "\n" + "\n".join(
             f"  {m['name']:<20} {m['level'] or '?':<9} size {m['size']:<6} target {m['target']}"
             f"{'  ← outside' if m['outside'] else ''}" for m in measured["type"])
-        if measured.get("subjectHeight") is not None:
-            text += f"\n  subject height {measured['subjectHeight']}% (target 30–75%)"
     if not agents_md_current(loaded.root):
         data["agentsMdCurrent"] = False
         text += "\n\n" + AGENTS_MD_NOTE
@@ -161,8 +159,7 @@ def slide_measured(root: Path, project: Any, slide_id: str, guide: formats.Guide
         rows.append({"id": n.id, "name": names.get(n.id, n.id), "level": n.level, "size": size,
                      "target": f"{band.min}–{band.max} (default {band.default})" if band else "?",
                      "outside": bool(band and not band.min <= size <= band.max)})
-    subject = round(100 * measure.subject.bounds.h / measure.height, 1) if measure.subject else None
-    return {"type": rows, "subjectHeight": subject}
+    return {"type": rows}
 
 
 def cmd_measure(a: argparse.Namespace, out: Out) -> int:
@@ -282,47 +279,79 @@ def cmd_model(a: argparse.Namespace, out: Out) -> int:
         info = models3d.inspect(Path(a.file))
         out.emit({"model": info}, model_size_text(info) + "\n" + json.dumps(info, indent=2, default=str))
         return 0
-    if a.model_cmd == "library":
-        from . import library
+    from . import library
 
-        items = library.models()
-        out.emit({"models": items}, "\n".join(
-            f"{m['id']:<16} {m['name']}  ({m['bytes'] / 1e6:.1f} MB)\n{'':<16} {m['description']}\n"
-            f"{'':<16} screens: " + ", ".join(f"{k} → --device {v['device']}" for k, v in m["screens"].items())
-            for m in items))
-        return 0
+    items = library.models()
+    out.emit({"models": items}, "\n".join(
+        f"{m['id']:<16} {m['name']}  ({m['bytes'] / 1e6:.1f} MB)\n{'':<16} {m['description']}\n"
+        f"{'':<16} screens: " + ", ".join(f"{k} → --device {v['device']}" for k, v in m["screens"].items())
+        for m in items) + "\n\nPut one in a scene with `xds scene add-model PROJECT SCENE --library ID`.")
+    return 0
+
+
+def cmd_scene(a: argparse.Namespace, out: Out) -> int:
+    from . import scenefile
+    from .render3d import SceneRenderer
+
     root = proj.find_root(a.project)
-    if a.model_cmd == "vendor":
-        result = models3d.vendor(root, a.id)
-        out.emit({"result": result}, f"copied {result['from']} to {result['path']}")
+    project = proj.load(root, deep=False).require()
+    if a.scene_cmd == "list":
+        renderer = SceneRenderer()
+        try:
+            files = scenefile.list_scenes(root, project, renderer)
+        finally:
+            renderer.close()
+        lines = []
+        for f in files:
+            lines.append(f"{f['blend']}")
+            for sc in f["scenes"]:
+                used = ", ".join(sc["slides"]) or "no slide"
+                screens = "".join(f"\n      {o} shows screen '{sid}'" for o, sid in sc["screens"].items())
+                lines.append(f"  {sc['name']:<20} camera {sc['camera'] or '(none)'}, {sc['engine'].lower()}; "
+                             f"used by {used}{screens}")
+            for name in f["unknown"]:
+                lines.append(f"  {name:<20} MISSING: a slide names it, the file has no such scene")
+            for path in f["missing"]:
+                lines.append(f"  links a file that does not exist: {path}")
+        out.emit({"files": files}, "\n".join(lines))
         return 0
-    if bool(a.file) == bool(a.library):
-        raise proj.XdsError("USAGE", "Give a FILE or --library ID (one of them).", status=2)
-    if a.library and (a.front or a.height or a.scale or a.ground):
-        raise proj.XdsError("USAGE", "Library models already follow the conventions; --front, "
-                            "--height, --scale and --ground are for your own files.", status=2)
-    if a.library:
-        result = models3d.add_library(root, a.library, id=a.id, name=a.name, slide=a.slide,
-                                      screen=a.screen, replace=a.replace)
-        out.emit({"result": result}, f"added library model '{a.library}' as '{result['id']}'"
-                 + (f" on {a.slide} (node {result['node']})" if result["node"] else ""))
+    if a.scene_cmd == "open":
+        result = scenefile.open_in_blender(root, project, a.slide)
+        out.emit({"result": result}, f"Blender opened {result['blend']}"
+                 + (f" on scene '{result['scene']}'" if result["scene"] else "")
+                 + ". Save there and xds re-renders.")
         return 0
-    if not a.id:
-        raise proj.XdsError("USAGE", "--id is required when adding a file.", status=2)
-    if a.screen:
-        raise proj.XdsError("USAGE", "--screen works with --library; for a file, set the node's "
-                            "data.screens in project.json.", status=2)
-    front = a.front or ("+z" if a.ground else None)  # --ground alone: no turn, no scale
-    result = models3d.add(root, Path(a.file), id=a.id, name=a.name, slide=a.slide, replace=a.replace,
-                          front=front, height=a.height, scale=a.scale)
-    warnings = result.get("warnings") or []
-    norm = result.get("normalized")
-    text = f"added model '{a.id}'" + (
-        f" (turned from {norm['front']} to face +Z, scaled ×{norm['scale']:g}, origin at the bottom center)"
-        if norm else "") + "\n  " + model_size_text(result["inspection"]) + "".join(
-        f"\n  warn {w.get('code', '')}: {w.get('message', w)}" if isinstance(w, dict) else f"\n  warn {w}"
-        for w in warnings)
-    out.emit({"result": result}, text)
+    if a.scene_cmd == "new":
+        result = scenefile.new_scene(root, project, a.name, source=a.source, blend=a.blend)
+        out.emit({"result": result}, f"scene '{result['scene']}' copied from '{a.source}' "
+                 f"({result['objects']} objects). Point a slide at it: \"scene\": \"{result['scene']}\".")
+        return 0
+    if a.scene_cmd == "add-model":
+        if bool(a.file) == bool(a.library):
+            raise proj.XdsError("USAGE", "Give a FILE or --library ID (one of them).", status=2)
+        if a.library and (a.front or a.height or a.scale or a.ground):
+            raise proj.XdsError("USAGE", "Library models already follow the conventions; --front, "
+                                "--height, --scale and --ground are for your own files.", status=2)
+        if a.file and not a.id:
+            raise proj.XdsError("USAGE", "--id is required when adding a file (it names assets/models/<id>.glb).",
+                                status=2)
+        extra: dict[str, Any] = {}
+        if a.file:
+            front = a.front or ("+z" if a.ground else None)  # --ground alone: no turn, no scale
+            extra = {"id": a.id, "front": front, "height": a.height, "scale": a.scale, "replace": a.replace}
+        name = a.name or a.id or a.library
+        result = scenefile.add_model(root, project, a.scene, name=name, file=Path(a.file) if a.file else None,
+                                     library_id=a.library, screen=a.screen, blend=a.blend, **extra)
+        text = f"added '{result['object']}' to scene '{a.scene}' at the origin" + (
+            f", showing screen '{a.screen}' on {', '.join(result['screens'])}" if a.screen else "")
+        if result.get("inspection"):
+            text += "\n  " + model_size_text(result["inspection"])
+        text += "\nPose it in Blender (`xds scene open PROJECT --slide ...`)."
+        out.emit({"result": result}, text)
+        return 0
+    result = scenefile.run(root, project, Path(a.script), save=a.save, blend=a.blend)
+    printed = result.get("output") or ""
+    out.emit({"result": result}, printed + "ran " + a.script + (" and saved the file" if a.save else " (not saved)"))
     return 0
 
 
@@ -345,7 +374,7 @@ def model_size_text(info: dict[str, Any]) -> str:
         return "size: no geometry"
     w, h, d = b["size"]
     return (f"size {w:.3g} × {h:.3g} × {d:.3g} m (w × h × d), lowest point y = {b['min'][1]:.3g}. "
-            "Is that the real product? If not, or if its front doesn't face +Z, re-add it with "
+            "Is that the real product? If not, or if its front doesn't face +Z, add it again with --replace "
             "--height <real height in m> and --front <where it faces now: back, left, right, up, down>.")
 
 
@@ -653,31 +682,47 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--dry-run", action="store_true")
     sp.add_argument("--conform", action="store_true", help="only run the conform pass")
 
-    sp = add("model", cmd_model, "add or inspect a 3D model")
+    sp = add("model", cmd_model, "inspect a 3D model file, list the library's")
     msub = sp.add_subparsers(dest="model_cmd", required=True)
-    m = msub.add_parser("add", parents=[common],
-                        help="register a .glb/.gltf file, or a library model by reference")
-    m.add_argument("project")
-    m.add_argument("file", nargs="?")
-    m.add_argument("--library", metavar="MODEL", help="a model from `xds model library` (not copied)")
-    m.add_argument("--id", help="asset/object id (required for a file; defaults to the library id)")
-    m.add_argument("--name")
-    m.add_argument("--slide")
-    m.add_argument("--screen", help="with --library and --slide: show this screen on the model")
-    m.add_argument("--replace", action="store_true")
-    m.add_argument("--front", type=front_axis, metavar="DIR",
+    m = msub.add_parser("library", parents=[common], help="the device models xds ships")
+    m = msub.add_parser("inspect", parents=[common], help="size, parts, clips, screen meshes, warnings")
+    m.add_argument("file")
+
+    sp = add("scene", cmd_scene, "the slides' Blender scenes: list, open in Blender, copy, add a model, run a script")
+    csub = sp.add_subparsers(dest="scene_cmd", required=True)
+    c = csub.add_parser("list", parents=[common], help="the scene files, their scenes and the slides using each")
+    c.add_argument("project")
+    c = csub.add_parser("open", parents=[common], help="open Blender on a slide's scene (save there; xds re-renders)")
+    c.add_argument("project")
+    c.add_argument("--slide", help="the slide whose scene to show (default: the file's first)")
+    c = csub.add_parser("new", parents=[common], help="copy a scene, for a new slide")
+    c.add_argument("project")
+    c.add_argument("name", help="the new scene's name (usually the slide id)")
+    c.add_argument("--from", dest="source", required=True, metavar="SCENE", help="the scene to copy")
+    c.add_argument("--blend", help="the .blend (default: the project's)")
+    c = csub.add_parser("add-model", parents=[common],
+                        help="put a model into a scene: your .glb/.gltf (imported) or a library model (linked)")
+    c.add_argument("project")
+    c.add_argument("scene")
+    c.add_argument("file", nargs="?")
+    c.add_argument("--library", metavar="MODEL", help="a model from `xds model library` (linked, never copied)")
+    c.add_argument("--id", help="for a file: names assets/models/<id>.glb")
+    c.add_argument("--name", help="the object's name in the scene (default: the id)")
+    c.add_argument("--screen", help="show this xds screen on the model's screen mesh")
+    c.add_argument("--blend", help="the .blend (default: the project's)")
+    c.add_argument("--replace", action="store_true", help="for a file: overwrite assets/models/<id>.glb")
+    c.add_argument("--front", type=front_axis, metavar="DIR",
                    help="where the model's front faces now: back (-Z), left (-X), right (+X), up (+Y), "
                         "down (-Y) or forward (+Z); it is turned to face +Z")
-    m.add_argument("--height", type=float, metavar="M", help="scale the model to this real height in meters")
-    m.add_argument("--scale", type=float, metavar="F", help="scale the model by this factor")
-    m.add_argument("--ground", action="store_true",
+    c.add_argument("--height", type=float, metavar="M", help="scale the model to this real height in meters")
+    c.add_argument("--scale", type=float, metavar="F", help="scale the model by this factor")
+    c.add_argument("--ground", action="store_true",
                    help="put the origin at the bottom center (implied by --front/--height/--scale)")
-    m = msub.add_parser("library", parents=[common], help="the device models xds ships")
-    m = msub.add_parser("vendor", parents=[common], help="copy a library model into the project")
-    m.add_argument("project")
-    m.add_argument("id", help="the asset id")
-    m = msub.add_parser("inspect", parents=[common], help="parts, clips, screen meshes, warnings")
-    m.add_argument("file")
+    c = csub.add_parser("run", parents=[common], help="run a Python script in Blender with the scene file open")
+    c.add_argument("project")
+    c.add_argument("script")
+    c.add_argument("--save", action="store_true", help="save the file afterwards")
+    c.add_argument("--blend", help="the .blend (default: the project's)")
 
     sp = add("screen", cmd_screen, "device screens (HTML UI on a model's screen mesh)")
     ssub = sp.add_subparsers(dest="screen_cmd", required=True)
@@ -689,8 +734,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--height", type=float)
     s.add_argument("--scale", type=float)
     s.add_argument("--landscape", nargs="?", const="left", choices=["left", "right"],
-                   help="a landscape page for the device on its side: its top on the left (default, "
-                        "pose rotation z = 90) or on the right (z = -90)")
+                   help="a landscape page for the device on its side: its top on the left (default) or "
+                        "on the right")
     s = ssub.add_parser("render", parents=[common], help="render the screen page to PNG")
     s.add_argument("project")
     s.add_argument("id")

@@ -1,4 +1,5 @@
-"""3D models: inspect GLB files, convert .gltf to .glb, register them, check render nodes.
+"""3D models: inspect GLB files, convert .gltf to .glb, normalize them, and prepare one for a
+project's Blender scene (`prepare`; `xds scene add-model` imports it).
 
 Inspection uses the standard library only: it reads the GLB header and JSON chunk (never the
 binary chunk), so it works on Draco- and Meshopt-compressed files too. Everything it reports
@@ -15,7 +16,7 @@ comes from the glTF JSON:
   (`Screen`, `Screen.001`, `CoverScreen`), with the aspect ratio of their world bounds and the
   closest device preset resized to that aspect.
 
-Conversion (`add`, `inspect` of a .gltf) shells out to `npx --no-install gltf-transform copy`.
+Conversion (`prepare`, `inspect` of a .gltf) shells out to `npx --no-install gltf-transform copy`.
 Collada (.dae) is not accepted: Blender, the scene renderer, dropped it in version 5.
 """
 
@@ -32,7 +33,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .models import Asset, Finding, Pose, Project, RenderNode, SceneObject
 
 REPO_ROOT = Path(__file__).resolve().parent.parent  # where node_modules lives
 
@@ -505,31 +505,23 @@ def normalize(src: Path, dst: Path, *, front: str | None = None, height: float |
     return {"front": front or "+z", "scale": round(k, 6), "before": before, "after": after}
 
 
-# --- adding to a project ---------------------------------------------------------------------
+# --- into a project ---------------------------------------------------------------------------
 
-def add(root: Path, file: Path, *, id: str, name: str | None = None, slide: str | None = None,
-        replace: bool = False, front: str | None = None, height: float | None = None,
-        scale: float | None = None) -> dict[str, Any]:
-    """`xds model add`: convert, inspect, copy to assets/models/<id>.glb, register asset and
-    object (identity pose) and, with `slide`, a render node. `replace` keeps poses and nodes.
-    `front`/`height`/`scale` normalize the file on the way in (`normalize`)."""
-    from .project import XdsError, read_raw, write_project
+def prepare(root: Path, file: Path, *, id: str, front: str | None = None, height: float | None = None,
+            scale: float | None = None, replace: bool = False) -> dict[str, Any]:
+    """Convert (a .gltf), normalize (`front`/`height`/`scale`) and inspect a model, and copy it to
+    assets/models/<id>.glb, where `xds scene add-model` imports it from into a Blender scene."""
+    from .project import XdsError
 
     root, file = Path(root).resolve(), Path(file).expanduser().resolve()
     if not file.is_file():
         raise XdsError("MISSING_FILE", f"'{file}' does not exist", status=404)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", id):
-        raise XdsError("INVALID_ID", f"'{id}' is not a valid id (letters, digits, _ . -)",
-                       status=422)
-    project = Project.model_validate(read_raw(root))
-    existing = project.asset(id) or project.object(id)
-    if existing and not replace:
-        raise XdsError("MODEL_EXISTS", f"An asset or object '{id}' already exists; pass "
-                       "--replace to swap the file and keep poses.", status=409)
-    if slide and not project.slide(slide):
-        raise XdsError("UNKNOWN_SLIDE", f"No slide '{slide}'.", status=404)
-
+        raise XdsError("INVALID_ID", f"'{id}' is not a valid id (letters, digits, _ . -)", status=422)
     dest = root / "assets" / "models" / f"{id}.glb"
+    if dest.exists() and not replace:
+        raise XdsError("MODEL_EXISTS", f"assets/models/{id}.glb already exists; pass --replace to swap it "
+                       "(scenes that imported it keep their copy until you import it again)", status=409)
     dest.parent.mkdir(parents=True, exist_ok=True)
     normalized = None
     with tempfile.TemporaryDirectory() as tmp:
@@ -538,101 +530,12 @@ def add(root: Path, file: Path, *, id: str, name: str | None = None, slide: str 
             normalized = normalize(glb, glb, front=front, height=height, scale=scale)
         info = inspect_glb(glb)
         if not info["ok"]:
-            raise XdsError("MODEL_INVALID", "; ".join(info["errors"]), status=422,
-                           details=info["warnings"])
+            raise XdsError("MODEL_INVALID", "; ".join(info["errors"]), status=422, details=info["warnings"])
         shutil.copyfile(glb, dest)
     source = _keep_source(root, file, id) if file.suffix.lower() == ".gltf" else None
-
-    rel = dest.relative_to(root).as_posix()
-    asset = project.asset(id)
-    if asset:
-        asset.path, asset.kind = rel, "model"
-    else:
-        project.assets.append(Asset(id=id, path=rel, kind="model"))
-    obj = project.object(id)
-    if obj:
-        obj.kind, obj.asset, obj.material, obj.params = "model", id, None, None
-        if name:
-            obj.name = name
-    else:
-        project.objects.append(SceneObject(id=id, name=name or id, kind="model", asset=id,
-                                           pose=Pose()))
-    node_id = _add_render_node(project, slide, id, name or id) if slide else None
-    write_project(root, project)
-    return {"id": id, "asset": rel, "object": id, "node": node_id, "replaced": bool(existing),
-            "source": source, "converted": file.suffix.lower() != ".glb", "normalized": normalized,
+    return {"id": id, "path": dest, "asset": dest.relative_to(root).as_posix(), "source": source,
+            "converted": file.suffix.lower() != ".glb", "normalized": normalized,
             "warnings": notes + info["warnings"], "inspection": info}
-
-
-def add_library(root: Path, model_id: str, *, id: str | None = None, name: str | None = None,
-                slide: str | None = None, screen: str | None = None,
-                replace: bool = False) -> dict[str, Any]:
-    """`xds model add --library`: register a library model by reference (nothing is copied) and
-    its object and, with `slide`, a render node. `screen` puts that screen on the model's screen
-    mesh in that node."""
-    from . import library
-    from .project import XdsError, read_raw, write_project
-
-    meta = library.model(model_id)
-    root, id = Path(root).resolve(), id or model_id
-    project = Project.model_validate(read_raw(root))
-    existing = project.asset(id) or project.object(id)
-    if existing and not replace:
-        raise XdsError("MODEL_EXISTS", f"An asset or object '{id}' already exists; pass "
-                       "--replace to swap the model and keep poses.", status=409)
-    if slide and not project.slide(slide):
-        raise XdsError("UNKNOWN_SLIDE", f"No slide '{slide}'.", status=404)
-    if screen and not slide:
-        raise XdsError("SCREEN_NEEDS_SLIDE", "--screen needs --slide: the screen is set on that "
-                       "slide's render node.", status=422)
-    if screen and project.screen(screen) is None:
-        raise XdsError("UNKNOWN_SCREEN", f"No screen '{screen}'. Create it first with "
-                       f"`xds screen add PROJECT {screen} --device "
-                       f"{next(iter(meta['screens'].values()), {}).get('device', 'iphone')}`.",
-                       status=404)
-    asset = project.asset(id)
-    if asset:
-        asset.path, asset.kind = meta["path"], "model"
-    else:
-        project.assets.append(Asset(id=id, path=meta["path"], kind="model"))
-    obj = project.object(id)
-    if obj:
-        obj.kind, obj.asset, obj.material, obj.params = "model", id, None, None
-        if name:
-            obj.name = name
-    else:
-        project.objects.append(SceneObject(id=id, name=name or meta["name"], kind="model",
-                                           asset=id, pose=Pose()))
-    node_id = _add_render_node(project, slide, id, name or meta["name"]) if slide else None
-    if node_id and screen:
-        node = next(n for n in project.slide(slide).nodes if n.id == node_id)  # type: ignore[union-attr]
-        mesh = next(iter(meta["screens"]), "Screen")
-        node.data.screens = {**(node.data.screens or {}), mesh: screen}  # type: ignore[union-attr]
-    write_project(root, project)
-    return {"id": id, "asset": meta["path"], "object": id, "node": node_id,
-            "replaced": bool(existing), "library": model_id, "screens": meta["screens"]}
-
-
-def vendor(root: Path, asset_id: str) -> dict[str, Any]:
-    """`xds model vendor`: copy a library model into assets/models/<id>.glb and point the asset
-    at the copy, so the project opens without this xds install."""
-    from . import library
-    from .project import XdsError, read_raw, write_project
-
-    root = Path(root).resolve()
-    project = Project.model_validate(read_raw(root))
-    asset = project.asset(asset_id)
-    if asset is None:
-        raise XdsError("UNKNOWN_ASSET", f"No asset '{asset_id}'.", status=404)
-    if not library.is_library_path(asset.path):
-        raise XdsError("NOT_LIBRARY", f"Asset '{asset_id}' is already a project file "
-                       f"({asset.path}).", status=409)
-    dest = root / "assets" / "models" / f"{asset_id}.glb"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(library.resolve(asset.path), dest)
-    was, asset.path = asset.path, dest.relative_to(root).as_posix()
-    write_project(root, project)
-    return {"id": asset_id, "from": was, "path": asset.path}
 
 
 def _keep_source(root: Path, file: Path, id: str) -> str | None:
@@ -649,125 +552,3 @@ def _keep_source(root: Path, file: Path, id: str) -> str | None:
         (target / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(f, target / rel)
     return (target / file.name).relative_to(root).as_posix()
-
-
-def _add_render_node(project: Project, slide_id: str, object_id: str, name: str) -> str:
-    slide = project.slide(slide_id)
-    assert slide is not None
-    for n in slide.nodes:
-        if isinstance(n, RenderNode) and n.data.object == object_id:
-            return n.id
-    taken = {n.id for s in project.slides for n in s.nodes}
-    node_id, k = f"{object_id}-{slide_id}", 2
-    while node_id in taken:
-        node_id, k = f"{object_id}-{slide_id}-{k}", k + 1
-    slide.nodes.append(RenderNode.model_validate(
-        {"id": node_id, "name": name, "layer": "render", "data": {"object": object_id}}))
-    return node_id
-
-
-# --- the gate --------------------------------------------------------------------------------
-
-def _finding(rule: str, path: str, message: str, fix: str, node: RenderNode,
-             slide_id: str) -> Finding:
-    return Finding(rule=rule, family="check", severity="error", path=path, message=message,
-                   fix=fix, nodes=[node.id], slide_id=slide_id)
-
-
-_AXES = {"X": 0, "Y": 1, "Z": 2}
-
-
-def check_project(root: Path, project: Project) -> list[Finding]:
-    """Check render nodes against their GLB: parts, clips, joint limits and screen aspects."""
-    from .project import XdsError, resolve_asset
-
-    out: list[Finding] = []
-    invalid_reported: set[str] = set()
-    for si, slide in enumerate(project.slides):
-        for ni, node in enumerate(slide.nodes):
-            if not isinstance(node, RenderNode):
-                continue
-            obj = project.object(node.data.object)
-            asset = project.asset(obj.asset) if obj and obj.asset else None
-            if not asset or asset.kind != "model":
-                continue
-            try:
-                path = resolve_asset(root, asset.path)
-            except XdsError:
-                continue
-            if not path.is_file() or path.suffix.lower() != ".glb":
-                continue  # MISSING_FILE / ASSET_KIND come from check_references
-            info = inspect_glb(path)
-            np_ = f"slides[{si}].nodes[{ni}].data"
-            if not info["ok"]:
-                if asset.id not in invalid_reported:
-                    invalid_reported.add(asset.id)
-                    out.append(_finding("MODEL_INVALID", np_ + ".object",
-                                        f"Model '{asset.id}' ({asset.path}) can't be loaded: "
-                                        + "; ".join(info["errors"]),
-                                        "Re-export the model as glTF 2.0 (`xds model inspect`).",
-                                        node, slide.id))
-                continue
-            out += _check_node(node, info, np_, slide.id, project)
-    return out
-
-
-def _check_node(node: RenderNode, info: dict[str, Any], np_: str, slide_id: str,
-                project: Project) -> list[Finding]:
-    out: list[Finding] = []
-    parts = {p["name"]: p for p in info["parts"]}
-    names = ", ".join(sorted(parts)) or "(none)"
-    for part_name, pose in (node.data.parts or {}).items():
-        path = f"{np_}.parts.{part_name}"
-        part = parts.get(part_name)
-        if part is None:
-            out.append(_finding("UNKNOWN_PART", path, f"The model has no part '{part_name}'.",
-                                f"Parts: {names}.", node, slide_id))
-            continue
-        for kind, vec in (("rotate", pose.rotate), ("move", pose.move)):
-            for axis, i in _AXES.items():
-                lim = (part.get("limits") or {}).get(f"{kind}{axis}")
-                if vec is None or lim is None:
-                    continue
-                if not lim[0] - 1e-9 <= vec[i] <= lim[1] + 1e-9:
-                    out.append(_finding(
-                        "PART_OUT_OF_RANGE", f"{path}.{kind}",
-                        f"'{part_name}' {kind}{axis} = {vec[i]:g} is outside its limits "
-                        f"[{lim[0]:g}, {lim[1]:g}].",
-                        f"Keep {kind}[{i}] within [{lim[0]:g}, {lim[1]:g}].", node, slide_id))
-    if node.data.animation:
-        clips = {c["name"]: c["duration"] for c in info["clips"]}
-        clip, t = node.data.animation.clip, node.data.animation.time
-        if clip not in clips:
-            out.append(_finding("UNKNOWN_CLIP", f"{np_}.animation.clip",
-                                f"The model has no animation clip '{clip}'.",
-                                f"Clips: {', '.join(clips) or '(none)'}.", node, slide_id))
-        elif t > clips[clip] + 1e-6:
-            out.append(_finding("UNKNOWN_CLIP", f"{np_}.animation.time",
-                                f"time {t:g} s is past the end of '{clip}' ({clips[clip]:g} s).",
-                                f"Use a time between 0 and {clips[clip]:g}.", node, slide_id))
-    meshes = {s["name"]: s for s in info["screens"]}
-    for mesh, screen_id in (node.data.screens or {}).items():
-        path = f"{np_}.screens.{mesh}"
-        if mesh not in parts:
-            out.append(_finding("UNKNOWN_PART", path, f"The model has no mesh '{mesh}'.",
-                                f"Screen meshes: {', '.join(meshes) or '(none)'}.", node, slide_id))
-            continue
-        screen = project.screen(screen_id)
-        target = meshes.get(mesh)
-        if screen is None or target is None:
-            continue
-        # a landscape page is turned onto the (portrait) mesh, so its height spans the mesh's width
-        w, h = (screen.height, screen.width) if screen.landscape else (screen.width, screen.height)
-        aspect = w / h
-        if abs(aspect / target["aspect"] - 1) > ASPECT_TOLERANCE:
-            rec = target["recommended"]
-            size = (f"{rec['height']}×{rec['width']} (landscape)" if screen.landscape
-                    else f"{rec['width']}×{rec['height']}")
-            out.append(_finding(
-                "SCREEN_ASPECT_MISMATCH", path,
-                f"Screen '{screen_id}' is {screen.width:g}×{screen.height:g}"
-                f"{' (landscape)' if screen.landscape else ''}, aspect {aspect:.3f} on the mesh, "
-                f"but mesh '{mesh}' has aspect {target['aspect']:.3f}.",
-                f"Set the screen to {size} (or another size with that aspect).", node, slide_id))
-    return out

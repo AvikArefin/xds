@@ -57,7 +57,7 @@ def test_reflow_keeps_the_margin_aspect_and_relative_sizes(blank):
     assert new["brand"]["typography"]["headline"]["size"] == round(70 * ratio)
     assert new["brand"]["typography"]["body"] == {"level": "body", "font": "Inter", "scale": 1.1}
     assert node(new, "sub")["data"]["scale"] == 0.9 and node(new, "sub")["layout"]["stack"]["gap"] == 3
-    assert new["backdrop"] == doc["backdrop"]   # the scene's backdrop has no box: nothing to reflow
+    assert new["slides"][0]["scene"] == doc["slides"][0]["scene"]   # the scene has no box: Blender renders it at the new size
     assert report["summary"]["boxes"] == 3 and report["summary"]["sizes"] == 1 and report["summary"]["roles"] == 1
 
 

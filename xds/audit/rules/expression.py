@@ -39,7 +39,7 @@ def _system(s: MeasuredSlide) -> Expression | None:
 def _visible(s: MeasuredSlide) -> list[Any]:
     """The slide's 2D source nodes that are shown and measured (hidden ones carry no treatment)."""
     return [n for n in s.project.effective_nodes(s.slide)
-            if n.layer != "render" and not n.hidden and s.node(n.id) is not None]
+            if not n.hidden and s.node(n.id) is not None]
 
 
 def _type_nodes(s: MeasuredSlide) -> list[TypeNode]:
@@ -274,41 +274,6 @@ def extrude_direction_mixed(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
             fix=f"Give every extrusion and repeat the direction of '{s.name(dirs[0][0])}' ({round(ref)}°), "
                 "or declare brand.expression.extrudeAngle",
         )
-
-
-@rule("EXTRUDE_AGAINST_LIGHT", family=FAMILY, severity="info", thresholds=())
-def extrude_against_light(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """Shadows agree: a 2D extrusion that falls towards the side the 3D key light comes from
-    contradicts the product's own shadow.
-
-    The key light's side is its yaw relative to the camera (`angle − yaw`: positive is to the
-    right of the view). Only clearly horizontal extrusions are compared, only on slides with a
-    lit subject and a frame camera.
-    """
-    dirs = _directions(s)
-    if not dirs or not s.render_nodes:
-        return
-    cam = s.camera()
-    if cam is None:
-        return
-    lighting = s.project.slide_lighting(s.slide)
-    side = math.sin(math.radians(lighting.angle - cam["yaw"]))
-    light_side = 1 if side > 0.2 else -1 if side < -0.2 else 0
-    if not light_side:
-        return
-    for node_id, a, path in dirs:
-        horizontal = math.cos(math.radians(a))
-        if abs(horizontal) < 0.5:
-            continue
-        if (1 if horizontal > 0 else -1) == light_side:
-            where = "right" if light_side > 0 else "left"
-            yield Hit(
-                nodes=[node_id], region=_rect(s, node_id),
-                message=f"'{s.name(node_id)}' extrudes towards the {where}, where the key light comes from "
-                        f"(lighting.angle {_fmt(lighting.angle)}°).",
-                measured={"angle": round(a, 1), "lightingAngle": lighting.angle}, expected={"awayFromLight": True},
-                fix=f"Mirror {path} so the extrusion falls away from the light, or move lighting.angle",
-            )
 
 
 @rule("RADIUS_OFF_SYSTEM", family=FAMILY, severity="info", thresholds=())

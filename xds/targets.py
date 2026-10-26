@@ -2,8 +2,9 @@
 
 A target is the source project reflowed to another preset (`reflow.reflow`), written as a project
 of its own under `cache/targets/<preset>/`: a `project.json`, a `target.json` record, and the
-source's `screens/`, `assets/` and `fonts/` mirrored by hard link (copied when the
-file system refuses), so every path stays valid. Render, audit and export then run on that root
+source's `screens/`, `assets/`, `fonts/` and scene files (`*.blend`, `scenes/`) mirrored by hard
+link (copied when the file system refuses), so every path stays valid. The scenes render at the
+target's size, framed by their own cameras. Render, audit and export then run on that root
 exactly as on any project, the orientation's variants apply at render time, and an export lands
 in the **source's** `export/<stamp>-<preset>/` with the record naming the source format.
 
@@ -22,7 +23,7 @@ from typing import Any, Callable
 
 from . import formats, project as proj
 from .models import Format, orientation_of
-from .project import PROJECT_FILE, SOURCE_DIRS, XdsError
+from .project import PROJECT_FILE, SCENES_DIR, SOURCE_DIRS, XdsError
 
 TARGETS_DIR = "targets"
 RECORD_FILE = "target.json"
@@ -100,9 +101,12 @@ def build(path: str | Path, preset: str, *, progress: Progress = lambda s: None)
     troot.mkdir(parents=True, exist_ok=True)
     proj.write_atomic(troot / PROJECT_FILE, proj.dumps(new))
     files = 0
-    for d in SOURCE_DIRS:
+    for d in (*SOURCE_DIRS, SCENES_DIR):
         if (root / d).is_dir():
             files += _mirror(root / d, troot / d)
+    for blend in root.glob("*.blend"):
+        _link(blend, troot / blend.name)
+        files += 1
     record = {
         "source": str(root), "sourceHash": loaded.hash, "preset": preset,
         "sourceFormat": project.format.preset or f"{project.format.width}x{project.format.height}",

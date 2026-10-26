@@ -307,8 +307,8 @@ def format_guide_text(g: Guide, contrast: str | None = None, expression: str | N
         f"budget       ≤ {bd['wordsPerSlide']} words per slide · ≤ {bd['families']} font families · "
         f"≤ {bd['sizes']} distinct sizes · ≤ {bd['blocks']} blocks",
         "contrast     " + (contrast or "Lc ≥ 45 for large text, 60 medium, 75 small (`xds rules`)"),
-        f"subject      height {g.subject_height[0]:.0f}–{g.subject_height[1]:.0f}% of canvas · "
-        "keep 1u clear of text",
+        f"subject      frame the product {g.subject_height[0]:.0f}–{g.subject_height[1]:.0f}% of the canvas "
+        "tall in its Blender scene · keep 1u clear of text",
     ]
     if expression:
         lines.append(f"expression   {expression}")

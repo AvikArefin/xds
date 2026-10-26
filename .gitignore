@@ -17,3 +17,9 @@ export/
 # redistributed
 xds/library/fonts/
 .tools/
+
+# Blender: the library models' link files (model.blend, built on demand from model.glb) and the
+# backups Blender keeps on save
+xds/library/models/*/model.blend
+xds/library/models/*/.model-building.blend
+*.blend1

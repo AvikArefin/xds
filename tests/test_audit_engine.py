@@ -89,10 +89,10 @@ def test_slide_ids_filter(tmp_path):
 def test_registry_catalog_and_keys():
     names = registry.rule_names()
     assert {"TEXT_OVERLAP", "LOW_CONTRAST", "WIDOW"} <= names
-    # rules that judged the 3D layer's pixels in the browser are gone (v3: Blender renders it)
+    # rules that judged the 3D layer's pixels in the browser are gone (v3: Blender renders it), and
+    # those that read xds's light (v5: Blender owns the scene)
     assert not {"SUBJECT_TOO_SMALL", "SUBJECT_LOW_SEPARATION", "BUSY_BACKGROUND", "ATTENTION_ON_BACKGROUND",
-                "TEXT_OVER_SUBJECT", "UNCOVERED_CANVAS"} & names
-    assert "SCREEN_ASPECT_MISMATCH" not in names  # structural, checked by models3d
+                "TEXT_OVER_SUBJECT", "UNCOVERED_CANVAS", "EXTRUDE_AGAINST_LIGHT"} & names
     keys = registry.threshold_keys()
     assert {"margin", "unit", "wordsPerSlide", "body.size"} <= keys
     guide = derive(Format(preset="instagram-portrait", width=1080, height=1350))

@@ -5,7 +5,7 @@ import pytest
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 from fastapi.testclient import TestClient  # noqa: E402
 
-from .conftest import edit  # noqa: E402
+from .conftest import edit, has_blender  # noqa: E402
 
 from xds.api import create_app  # noqa: E402
 
@@ -18,9 +18,19 @@ def client(blank):
 
 def test_get_project(client):
     d = client.get("/api/project").json()
-    assert d["ok"] and d["apiVersion"] == 3 and not d["readOnly"]
+    assert d["ok"] and d["apiVersion"] == 4 and not d["readOnly"]
     assert d["check"] == {"ok": True, "findings": []}
     assert d["guide"]["m"] == 64 and d["project"]["slides"][0]["id"] == "s1"
+
+
+def test_scene_hash_follows_the_scene_file_not_project_json(client, blank):
+    d = client.get("/api/project").json()
+    edit(blank, lambda doc: doc.update(name="Renamed"))
+    after_json = client.get("/api/project").json()
+    assert after_json["sceneHash"] == d["sceneHash"] and after_json["hash"] != d["hash"]
+    with (blank / "scene.blend").open("ab") as f:   # Blender saved the file
+        f.write(b"\0")
+    assert client.get("/api/project").json()["sceneHash"] != d["sceneHash"]
 
 
 def test_save_then_conflict(client):
@@ -67,15 +77,20 @@ def test_projects_listing(client, blank, monkeypatch):
     assert [p["active"] for p in d["projects"]] == [True]
 
 
-def test_library_models_by_reference(client, blank):
+def test_library_logos_are_served_by_reference(client, blank):
     models = client.get("/api/library").json()["models"]
     assert {m["id"] for m in models} >= {"iphone-17-pro", "macbook-pro-14"}
-    r = client.post("/api/models/library", json={"model": "iphone-17-pro", "slide": "s1"}).json()
-    assert r["result"]["asset"] == "xds:models/iphone-17-pro/model.glb"
     # the studio's fileUrl() encodes the colon
-    glb = client.get("/api/files/xds%3Amodels/iphone-17-pro/model.glb")
-    assert glb.status_code == 200 and glb.content[:4] == b"glTF"
+    svg = client.get("/api/files/xds%3Abrands/cortextech/full-logomark.svg")
+    assert svg.status_code == 200 and b"<svg" in svg.content[:400]
     assert client.get("/api/files/xds%3A..%2Fcli.py").status_code == 400
+
+
+@pytest.mark.skipif(not has_blender(), reason="needs Blender")
+def test_scenes_route_lists_the_files_scenes(client):
+    files = client.get("/api/scenes").json()["files"]
+    assert files[0]["blend"] == "scene.blend" and files[0]["scenes"][0]["name"] == "s1"
+    assert files[0]["scenes"][0]["slides"] == ["s1"] and files[0]["unknown"] == []
 
 
 def test_migrate_route(client, blank):

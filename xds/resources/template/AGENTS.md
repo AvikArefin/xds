@@ -1,9 +1,10 @@
 # Working in this XDS project
 
 This folder is an XDS project: social-media slides made of three layers, back to front: the
-**scene** (the products in 3D and the backdrop they stand in front of, rendered by Blender), 2D
-images and drawn ornaments, and text (drawn by the browser), exported as PNG. You edit the files;
-the `xds` command renders, checks, audits and exports them. A layout is said with **relations** (a
+**scene** (a Blender scene: the products, their set, lights and camera), 2D images and drawn
+ornaments, and text (drawn by the browser), exported as PNG. You edit the files; the `xds`
+command renders, checks, audits and exports them. **Blender owns the scene**: everything 3D lives
+in `scene.blend`, and project.json only names which scene each slide shows (§5). A layout is said with **relations** (a
 block pinned to the margin, stacked a gap under another, a column that flows), not coordinates,
 so the same slide is right in every format (§4.4).
 
@@ -37,10 +38,12 @@ answer so a quick "yes" is enough:
 
 | Path | What it is |
 | --- | --- |
-| `project.json` | the whole design: format, brand, 3D objects, slides and their nodes |
+| `project.json` | the 2D design: format, brand, slides, their text and images, and each slide's scene name |
+| `scene.blend` | the 3D: one Blender scene per slide (products, set, lights, camera, render settings), §5 |
+| `scenes/*.blend` | optional: a slide's own scene file, when it shouldn't share `scene.blend` |
 | `screens/<id>/index.html` | UI pages shown on device screens, see §6 |
-| `assets/` | images, and 3D models you brought in yourself |
-| `sources/` | yours: `.blend` files, scripts, originals. XDS ignores it |
+| `assets/` | images, and the 3D model files you brought in yourself (§5.4) |
+| `sources/` | yours: scripts, originals, other `.blend` files. XDS ignores it |
 | `cache/`, `export/`, `.migrate-backup/`, `.snapshots/` | generated; never edit (`.snapshots/` holds restorable copies: `xds snapshot . --list`) |
 
 ## 2. The loop
@@ -50,12 +53,12 @@ xds guide . --json      # the numbers for this format: margin, spacing unit, typ
 xds layout list --json  # slide layouts written in relations (no coordinates); `xds layout show ID` for one
 xds layout apply . ID --mode new --json   # a slide after the first from it (fill: re-place your text by level)
 # edit project.json / screens
-xds check . --json      # fast: schema, references, model parts (no browser, no Blender)
+xds check . --json      # fast: schema, references, the slides' scene names (no browser)
 xds measure . --json    # seconds, no scene: where each text block lands (lines, heights, stacks) + text checks
 xds render . --json     # slide PNGs + cache/<hash>/contact-sheet.png. Look at them.
 xds audit . --json      # render + measure + design rules → findings, each with a `fix`
 #   look at cache/<hash>/annotated/*.png
-xds fix . --json        # apply the findings' structured fixes (`edits`: positions, sizes, gaps, camera); --dry-run to look first
+xds fix . --json        # apply the findings' structured fixes (`edits`: positions, sizes, gaps); --dry-run to look first
 xds export . --json     # writes export/<stamp>/*.png (refuses while audit errors are open)
 xds export . --pdf --json   # the deck as one PDF instead, a page per slide (LinkedIn carousel)
 xds export . --format PRESET --json   # the same deck in another format (export/<stamp>-<preset>/; the source is untouched)
@@ -67,12 +70,12 @@ xds restore . ID --json     # put one back; the state before is snapshotted firs
 - Fix every audit **error**, then review the **warnings**. Ignore `info` until the slide is done.
 - **The audit doesn't judge the product.** Its rules are about text, images, spacing and
   composition; how the product looks (its light, its materials, how it stands out from the
-  backdrop) is yours to judge by eye: crop the product and compare it with a photo of the real one.
-- **The scene renders in Blender** (Cycles, about 10 s per slide with a product; a flat backdrop
-  with nothing on it needs no render). Each render is cached by what the scene depends on, so
-  editing text, images or relations re-renders nothing, and only a slide whose camera, light,
-  backdrop or products changed renders again. When tuning a product's look, render one slide at a
-  time (`xds render . --slide s2 --json`) and change one knob per render.
+  set) is yours to judge by eye: crop the product and compare it with a photo of the real one.
+- **The scene renders in Blender**, with the scene's own engine and settings (Cycles: about
+  10 s per slide with a product). Each render is cached by the scene file and the screens it
+  shows, so editing text, images or relations re-renders nothing, and saving the .blend renders
+  again only what it changed. When tuning a product's look, render one slide at a time
+  (`xds render . --slide s2 --json`) and change one thing per render.
 - **Don't guess where text wraps.** Fonts differ in width (a wide display face wraps much earlier
   than you'd think). `xds measure` lays out the text alone, without the scene, and
   reports each block's real lines, its ink top and bottom, the `box.h` it needs (`fitH`), widows,
@@ -121,7 +124,7 @@ A finding looks like this. Apply its `fix` and audit again:
   (APCA Lc) depends on the text's **size**, not its role: `xds guide` prints the size cutoffs in
   this format's px (on a 1440 × 1080 custom size: above 24 px Lc 45, 16–24 px Lc 60, below 16 px
   Lc 75). Exactly 24 px is still in the 16–24 band. `xds measure` shows each block's minimum.
-- **Keep the backdrop simple** and put text where it is calm: the audit measures the contrast of
+- **Keep the set simple** and put text where it is calm: the audit measures the contrast of
   each line against the real pixels behind it (the scene and the images), at its weakest point.
 - **Ask what the product is made of** before you set its materials: which parts are metal,
   plastic, 3D-printed, rubber, glass, and their colors. Better, ask for a photo of the real thing.
@@ -136,7 +139,7 @@ mistake with its JSON path.
 
 ```jsonc
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "id": "launch",                    // [a-z0-9-]+
   "name": "Launch", "description": "",
   "format": { "preset": "instagram-portrait", "width": 1080, "height": 1350 },  // `xds formats`;
@@ -145,21 +148,16 @@ mistake with its JSON path.
     "colors": [ { "name": "ink", "hex": "#16171a" }, { "name": "paper", "hex": "#f2f1ee" } ],
     "typography": { "headline": { "level": "headline", "font": "Satoshi", "weight": 700 } }
   },
-  "fonts": [ … ],                    // written by `xds fonts fetch` (§8); don't hand-edit
-  "assets": [ { "id": "hero", "path": "assets/hero.jpg", "kind": "image" } ],   // image | svg | model
+  "fonts": [ … ],                    // written by `xds fonts fetch` (§7); don't hand-edit
+  "assets": [ { "id": "hero", "path": "assets/hero.jpg", "kind": "image" } ],   // image | svg
   "screens": [ … ],                  // written by `xds screen add` (§6)
-  "materials": [ { "id": "stone", "name": "Stone", "color": "#d8d4cc", "metalness": 0, "roughness": 0.9 } ],
-  "objects": [ … ],                  // the 3D catalog (§5)
-  "backdrop": { "kind": "solid", "color": "paper" },   // what the scene stands in front of (§7)
-  "lighting": { "look": "softbox" }, // project default; slides override fields (§5.5)
-  "render": { "samples": 128 },      // optional: the final render's quality (Cycles samples)
+  "blend": "scene.blend",            // the scene file (§5)
   "rules": { "set": { "wordsPerSlide": 50 }, "off": ["RULE_ID"] },   // audit tuning; rarely needed
   "slides": [ … ]                    // array order is slide order
 }
 ```
 
-Colors are referenced by token **name** (`"ink"`). Only a backdrop color may also be a
-`#rrggbb`.
+Colors are referenced by token **name** (`"ink"`).
 
 ### 4.2 Type roles (`brand.typography`)
 
@@ -168,7 +166,7 @@ A role is a named text style. Name roles for what they do (`kicker`, `headline`,
 ```jsonc
 "kicker": {
   "level": "caption",       // expressive | display | headline | subhead | body | caption: which size range applies
-  "font": "Satoshi",        // a family in `fonts` (fetch it first, §8)
+  "font": "Satoshi",        // a family in `fonts` (fetch it first, §7)
   "weight": 600,            // 100..900, default 400
   "scale": 1.1,             // × the level's default for this format (holds in every format); or "size": 30 in px
   "color": "accent",        // brand color token
@@ -184,21 +182,20 @@ without hand-placed `\n`.
 
 ```jsonc
 { "id": "s1", "name": "Hero",
-  "lighting": { "angle": 210 },   // optional, overrides project.lighting field by field
-  "backdrop": { "kind": "sweep" }, // optional, overrides project.backdrop field by field (§7)
-  "camera": { "mode": "frame", "x": 50, "y": 58, "height": 50 },   // optional (§5.4)
+  "scene": "s1",                   // the Blender scene behind this slide (§5)
+  "blend": "scenes/hero.blend",    // optional: a scene file of its own (default: the project's `blend`)
   "groups": { "intro": { "direction": "column", "gap": 3 } },      // optional flow groups (§4.4)
   "master": false,                 // optional: leave the project's master nodes off this slide (§4.4)
   "nodes": [ … ],
   "exceptions": [] }
 ```
 
-The **backdrop** paints every pixel behind the 3D, so there is no background node and no page
-color: a slide without products is simply its backdrop.
+The **scene** paints every pixel behind the 2D layers, so there is no background node and no
+page color: a slide's background is its scene's set (§5.5).
 
 ### 4.4 Nodes
 
-Every node has `id` (unique in the project), `name`, `layer` (`type`, `image` or `render`), and
+Every node has `id` (unique in the project), `name`, `layer` (`type` or `image`), and
 optionally `hidden: true` and `exceptions`. Within one layer, later nodes are in front. The layers
 always stack the same way: the scene at the back, then images, then text.
 
@@ -240,15 +237,9 @@ gives the margin and unit as percentages too, so you don't need to convert.
 { "id": "star", "name": "Star", "layer": "image",
   "box": { "x": 70, "y": 10, "w": 5.93, "h": 4.74 },
   "data": { "shape": "star-8", "stroke": { "width": 0.5 } } }
-
-// 3D: no box; the scene covers the whole slide (§5)
-{ "id": "laptop-s1", "name": "Laptop", "layer": "render",
-  "data": { "object": "macbook-pro-14",
-            "pose": { "position": [0, 0, 0], "rotation": [0, -20, 0], "scale": [1, 1, 1] },
-            "parts": { "Lid": { "rotate": [40, 0, 0] } },
-            "animation": { "clip": "Open", "time": 0.8 },      // only for animated models
-            "screens": { "Screen": "dashboard" } } }
 ```
+
+The products are not nodes: they are in the slide's Blender scene (§5).
 
 Text style is resolved as: node override → its role → the level's default for this format; the
 size as `data.size` → `data.scale` × the role's size → `role.size` → `role.scale` × the level's
@@ -283,7 +274,7 @@ stack or align is overridden; its `fit` still applies; nothing stretches.
 **Masters.** Nodes every slide shows (the logo, a footer, a frame) go once into
 `"master": { "nodes": [ … ] }` at the top level, with project-unique ids; they draw behind each
 slide's own nodes of their layer. A slide leaves them off with `"master": false`, or lists the ids
-to leave off. Master nodes relate only to master nodes. 3D nodes stay per slide.
+to leave off. Master nodes relate only to master nodes.
 
 **Variants.** `"variants": { "landscape": { "box": { "w": 45 }, "data": { "scale": 0.9 } } }` on a
 node overrides those fields when the format is in that orientation class (`portrait`, `square`,
@@ -365,12 +356,59 @@ read must stay clear of other text and keep its copies within a line height
 (collisions, contrast, safe zones, clipping) judge expressive work on its pixels like anything
 else, and a deliberate break still gets an exception with a reason.
 
-## 5. 3D
+## 5. The scene (Blender)
 
-The 3D world is in **meters**, **Y up**, the floor is `y = 0`, and **+Z faces the camera** by
-default. A pose is `{ "position": [x,y,z], "rotation": [x,y,z] (degrees), "scale": [x,y,z] }`.
+Everything 3D is a Blender scene, and **Blender owns it**: the products and how they stand, the
+set (floor, wall, sweep, background color), the lights, the world, the camera, and the render
+settings (engine, samples, color management). project.json holds none of it. `scene.blend` at
+the project root has one Blender scene per slide, and a slide's `"scene"` names the one behind
+it. xds renders that scene's camera at the slide's format size: the editor shows a quick EEVEE
+preview, and `xds render` a final with the scene's own engine and settings.
 
-### 5.1 Device models that ship with xds
+```bash
+xds scene list . --json                     # the scene files, their scenes, cameras, screens, and the slides using each
+xds scene open . --slide s2                 # Blender's window on s2's scene: change it, save (Ctrl+S), xds re-renders
+xds scene new . s3 --from s2                # a copy of scene s2 for a new slide; then set the slide's "scene": "s3"
+xds scene add-model . s2 --library iphone-17-pro --name Phone --screen app-home   # a model into a scene (§5.3, §5.4)
+xds scene run . sources/turn.py --save      # any Python with bpy, the scene file open (§5.2)
+```
+
+`xds check` reports a slide whose scene isn't in its file (`UNKNOWN_SCENE`) and a screen mesh
+showing a screen the project doesn't have (`UNKNOWN_SCREEN`). A slide from `xds layout apply
+--mode new` shows the same scene as the slide it came from; give it its own with `xds scene new`.
+Each scene has its own objects, lights and camera; the copies share meshes and materials, so the
+file stays small. A slide may use a scene file of its own (`"blend": "scenes/<name>.blend"`).
+
+### 5.1 Blender's conventions
+
+- **Meters, Z up**, the floor at `z = 0`. A product's front faces **−Y**; the camera usually sits
+  on −Y looking towards +Y.
+- **Name what you add** (`Phone`, `Podium`, `Key light`): names are how you find things again in
+  a script.
+- **The camera is the frame.** The slide is the camera's view at the slide's aspect; move or
+  turn the camera (or change its focal length) to place the product on the slide. Leave room
+  for the text where the layout puts it, and read positions off a render with `xds grid`.
+- If the file is open in Blender while an xds command changes it, use File ▸ Revert in Blender
+  before saving there, or Blender's save overwrites the change.
+
+### 5.2 Changing a scene with a script
+
+`xds scene run . SCRIPT --save` runs a Python script inside Blender with the scene file open
+(`bpy` imported, library models relinked) and saves the file. Keep scripts in `sources/`. One
+change per run, then render the slide and look:
+
+```python
+# sources/turn.py: turn the phone on slide s2 by 20° and light it from the left
+import math, bpy
+s2 = bpy.data.scenes["s2"]
+s2.objects["Phone"].rotation_euler.z += math.radians(20)
+s2.objects["Key light"].location.x = -abs(s2.objects["Key light"].location.x)
+```
+
+Without `--save` the script runs and nothing is written (`print` to read the scene: objects,
+their bounds, the camera).
+
+### 5.3 Device models that ship with xds
 
 ```bash
 xds model library        # each model, its screen size and its parts
@@ -379,53 +417,51 @@ xds model library        # each model, its screen size and its parts
 | Library id | Model | Screen device preset | Parts |
 | --- | --- | --- | --- |
 | `iphone-17-pro` | iPhone 17 Pro, upright | `iphone-17-pro` (402 × 874 @3) | `Body`, `Display`, `Screen` |
-| `macbook-pro-14` | MacBook Pro 14″, lid open ~110° | `macbook` (1512 × 982 @2) | `Base`, `Lid` (`rotateX` −25…110; 110 closes it), `Screen` |
+| `macbook-pro-14` | MacBook Pro 14″, lid open ~110° | `macbook` (1512 × 982 @2) | `Base`, `Lid`, `Screen` |
 
 ```bash
-xds model add . --library iphone-17-pro --slide s2 [--screen app-home]
+xds scene add-model . s2 --library iphone-17-pro --name Phone [--screen app-home]
 ```
 
-This registers the model **by reference** (`"path": "xds:models/iphone-17-pro/model.glb"`),
-adds the object and, with `--slide`, a render node. Never copy a library model into `assets/`.
-Add a model once per project. On other slides, add a render node for the same object. Only if the
-project has to be sent somewhere without xds, `xds model vendor . <asset-id>` copies it in.
+The model is **linked** from the xds library, never copied: the scene gets an editable override
+of it under an empty named `Phone` at the origin. Move, turn and scale that empty, or the parts
+(a lid about its hinge). Never copy a library model into `assets/`. In Blender, the library is
+also in the asset browser as "xds models" (`xds scene open` adds it).
 
-### 5.2 Your own models
+### 5.4 Your own models
 
 ```bash
 xds model inspect path/to/thing.glb --json   # parts, clips, screen meshes, convention warnings
-xds model add . path/to/thing.glb --id bottle --name "Bottle" --slide s1   # also .gltf
+xds scene add-model . s1 path/to/thing.glb --id bottle --name Bottle   # also .gltf
 ```
 
-`add` converts `.gltf` to `.glb` (Collada `.dae` isn't accepted: export glTF), checks it,
-copies it to `assets/models/<id>.glb`, adds the object, and with `--slide` a render node. Re-run
-it with `--replace` to swap the file and keep the poses.
+`add-model` converts `.gltf` to `.glb` (Collada `.dae` isn't accepted: export glTF), checks it,
+copies it to `assets/models/<id>.glb`, and imports it into the scene under an empty named
+`--name`. Its lights and cameras are dropped (the scene has its own).
 
 **Check the size it prints against the real product.** A model exported in the wrong units (a
-6.6 m doorbell), with its origin in the middle, or facing backwards makes every pose and framing
-a calculation. Fix the file once instead of compensating on every slide:
+6.6 m doorbell), with its origin in the middle, or facing backwards makes every pose a
+calculation. Fix the file once as you add it:
 
 ```bash
-xds model add . sources/doorbell.glb --id doorbell --height 0.16 --front back   # also --replace
+xds scene add-model . s1 sources/doorbell.glb --id doorbell --height 0.16 --front back
 ```
 
 `--height` scales it to that real height in meters (or `--scale F`), `--front` names where its
-front faces now (`back`, `left`, `right`, `up`, `down`) and turns it to face +Z, and either one
-also puts the origin at the bottom center, on the floor (`--ground` does only that). Ask for the
-real dimensions if you don't know them. Make models to these conventions (the inspect warnings
-name any break):
+front faces in the file (`back`, `left`, `right`, `up`, `down`) and turns it to face the front,
+and either one also puts the origin at the bottom center, on the floor (`--ground` does only
+that). Ask for the real dimensions if you don't know them. Make models to these conventions (the
+inspect warnings name any break):
 
-- real-world **meters**; **Y-up** on export; **origin at the bottom center**, resting on the floor;
-- **transforms applied** (rotation and scale identity); **front faces +Z** (Blender −Y);
-- **Principled BSDF** materials only (bake procedural ones); **textures packed** in the GLB, ≤ 2048 px;
+- real-world **meters**; **Y-up** on glTF export; **origin at the bottom center**, resting on the floor;
+- **transforms applied** (rotation and scale identity); **front faces +Z** in glTF (Blender −Y);
+- **Principled BSDF** materials; **textures packed** in the GLB, ≤ 2048 px;
 - ≤ 20 MB and ≤ 500 k triangles;
 - **moving parts** are separate, uniquely named objects, with each origin on its joint (a lid's
-  origin on its hinge). Optional limits as a custom property exported with `export_extras=True`:
-  `xds.limits = {"rotateX": [-110, 0]}`;
+  origin on its hinge);
 - a **device screen** is its own mesh named `Screen`, with UVs filling 0–1 the right way up.
 
-**Materials render exactly as exported.** The scene renderer imports the GLB into Blender as it is
-(only its lights and cameras are dropped), so all the realism has to be in the file:
+**Materials**: you set them in the scene, as for any Blender object.
 
 - `metallic` is **1 for metal, 0 for everything else** (plastic, 3D prints, rubber, silicone).
   In-between values look like neither.
@@ -437,7 +473,7 @@ name any break):
   a sheen.
 
 **CAD exports** (STEP/URDF/STL turned into GLB) are built for manufacturing, not rendering, and
-need preparing in Blender before they look real:
+need preparing before they look real:
 
 - **Merge by distance first.** CAD meshes often come unwelded, every face a separate island, and
   nothing else (bevels, smooth shading, finding parts) works until they're welded.
@@ -447,99 +483,30 @@ need preparing in Blender before they look real:
 - **Round the hard edges** (a Bevel modifier of about 0.5 mm at real scale, limited by angle,
   with harden normals) and add **surface detail** (UVs plus a fine normal or roughness texture).
   Razor-sharp, perfectly smooth surfaces are what make a part look "rendered", and dark parts
-  suffer most. Export with `export_apply=True` so the bevel is baked in.
+  suffer most.
 
-Blender export, run from this folder (keep `.blend` files and scripts in `sources/`):
+### 5.5 Light and the set
 
-```bash
-blender -b sources/bottle.blend --python-expr "
-import bpy
-bpy.ops.export_scene.gltf(filepath='sources/bottle.glb', export_format='GLB', export_yup=True,
-    export_apply=True, export_texcoords=True, export_normals=True, export_materials='EXPORT',
-    export_extras=True, use_selection=False)"
-```
+The light, the world and the set are ordinary Blender objects and settings in each scene; a new
+project's scene is a paper-colored studio with soft area lights. Some things to predict a change
+instead of guessing:
 
-### 5.3 Objects, primitives and posing
-
-`objects` is the project's 3D catalog. A render node shows one object on one slide.
-
-```jsonc
-{ "id": "bottle", "name": "Bottle", "kind": "model", "asset": "bottle", "pose": { … } }
-// primitives (no asset; optional `material` from `materials`), standing on their origin:
-{ "id": "podium", "name": "Podium", "kind": "cylinder",
-  "params": { "radius": 0.18, "height": 0.08 }, "material": "stone", "pose": { … } }
-```
-
-Primitive params: `box` width/height/depth · `sphere` radius · `cylinder` radius (or
-radiusTop/radiusBottom), height · `torus` radius, tube · `plane` width/height. To stand a product
-on a podium, set the product's `position[1]` to the podium's height.
-
-On a render node, `pose` overrides the object's pose for that slide only. `parts` articulates a
-multi-part model **relative to its rest pose** (`[0,0,0]` is as modeled): `rotate` in degrees
-about the part's own pivot, `move` in meters, `hidden`. `animation` freezes a glTF clip at `time`
-seconds. `xds model inspect` lists the parts, limits and clips, and `xds check` rejects unknown
-parts and out-of-limit poses. The editor never changes parts; that is your job.
-
-### 5.4 Camera
-
-Framing is automatic. Usually you only say where the product sits on the slide:
-
-```jsonc
-"camera": { "mode": "frame", "x": 64, "y": 58, "height": 50, "yaw": 25, "pitch": 12, "fov": 30 }
-// product center at (x, y) % of the canvas, product height = 50 % of the canvas height,
-// seen from 25° to the right and 12° above, 30° lens (all but `mode` optional)
-```
-
-"Move it to the right third and make it smaller" is `x: 67, height: 45`. For a shot that frame
-mode can't express, use `{ "mode": "free", "position": [x,y,z], "target": [x,y,z], "fov": 30 }`.
-
-**Two or more products, each in its own spot** (a phone bottom left, the doorbell top right):
-give each render node a `place`, in canvas percent like the frame camera:
-
-```jsonc
-"camera": { "mode": "frame", "yaw": -20, "pitch": 5 },          // only the view direction and lens
-"nodes": [
-  { "id": "phone-s1", "layer": "render", "data": { "object": "iphone-17-pro",
-    "place": { "x": 30, "y": 60, "height": 70 } } },             // center (x, y) %, 70 % tall
-  { "id": "bell-s1", "layer": "render", "data": { "object": "doorbell",
-    "place": { "x": 74, "y": 38, "height": 45 } } } ]
-```
-
-Each placed object is scaled and moved so its silhouette's bounding box lands there, in one shared
-perspective. `pose.rotation` still turns it; `pose.position` and `pose.scale` are replaced by the
-place. Nodes without `place` are framed by `camera.x/y/height` as usual. No free camera and no
-hand-worked field of view, scale or positions.
-
-### 5.5 Lighting
-
-Lighting is automatic, studio-style, and works at any model size. You only choose a character:
-
-| Field | Values | Default |
-| --- | --- | --- |
-| `look` | `softbox` (anything) · `contrast` (premium, glass, metal) · `rim` (dark product on a dark background) · `bright` (white products, high-key) | `softbox` |
-| `angle` | 0–360°, swings the key light around the product | 35 |
-| `elevation` | 0–80° | 30 |
-| `brightness` | −1…+1 stops | 0 |
-| `tint` | brand color token, tints the fill light and the reflections | none |
-
-**How the light works**, so you can predict a change instead of guessing:
-
-- **It is a real studio, path-traced.** Each look is a set of softboxes (area lights) around the
-  product, placed and sized in proportion to it, so a ring and a chair get the same light. Shadows
-  are real: parts shadow each other, recesses darken, and the product casts its shadow on the
-  backdrop. There is no shadow setting; a flat backdrop can leave it off (§7).
-- **Reflections show the studio**: the softboxes and a gray room around them (`rim` 0.24,
-  `contrast` 0.30, `softbox` 0.42, `bright` 0.62). A sweep backdrop is real geometry, so the
-  product reflects it too. On a dark set, metal under `bright` reflects a light-gray room and
-  looks washed out; prefer `contrast` (two vertical strip lights draw crisp edge highlights) or
-  `rim`.
-- **`angle` is in world space, with the same convention as the camera's `yaw`.** `angle` equal to
-  the camera's `yaw` puts the key at the camera. It does not follow the camera: with `yaw: -55`,
-  the default `angle: 35` lights the product from 90° to the side. Work out the key relative to
-  `yaw`.
-- **`brightness` is exposure** (×2^brightness on the whole image). It brightens highlights and
-  shadows together and never adds shape. Don't raise it to rescue a flat or dark product; fix
-  the material, the look or the angle.
+- **Area lights are softboxes.** A large light close to the product gives soft shadows and broad
+  highlights; a small or far one gives hard shadows. Size and place lights in proportion to the
+  product, so a ring and a chair get the same light.
+- **Reflections show the studio**: the lights and the world around them. Metal and glass look
+  like what they reflect. A dark world makes metal dark; two tall strip lights at the sides draw
+  crisp edge highlights; a rim light behind separates a dark product from a dark set.
+- **Exposure** (Color Management) brightens highlights and shadows together and never adds
+  shape. Don't raise it to rescue a flat or dark product; fix the material or the lights.
+- **A flat color behind the product**: the world color, seen directly by the camera, with a
+  plane under the product marked as a shadow catcher (Object ▸ Visibility ▸ Shadow Catcher) so
+  its shadow falls on the color. The scene's view transform changes how a color comes out; under
+  `Standard` (look `None`, exposure 0) a color seen directly shows exactly as its hex.
+- **A studio sweep** (a floor curving up into a wall) gives a photographic look: the product sits
+  on a real floor with a real shadow, and the wall shades with the light.
+- **A transparent film** (Render ▸ Film ▸ Transparent) leaves the background out of the scene;
+  then put the background on the 2D layers.
 
 ## 6. Device screens: an app UI on the phone or laptop
 
@@ -547,7 +514,7 @@ Lighting is automatic, studio-style, and works at any model size. You only choos
 xds screen add . app-home --device iphone-17-pro    # 1. creates screens/app-home/index.html
 # 2. write the UI in screens/app-home/index.html
 xds screen render . app-home                         # 3. look at the PNG it prints
-xds model add . --library iphone-17-pro --slide s2 --screen app-home   # 4. the phone, showing it
+xds scene add-model . s2 --library iphone-17-pro --name Phone --screen app-home   # 4. the phone, showing it
 xds render .                                         # 5. look at the slide
 ```
 
@@ -558,21 +525,25 @@ HTML inside a portrait one.
 xds screen add . porch-cam --device iphone-17-pro --landscape   # 874 × 402, its top on the left
 ```
 
-Design the page upright at 874 × 402, then turn the phone with `"pose": { "rotation": [0, 0, 90] }`
-(`--landscape right` for the other way round, with rotation z = −90). The safe area moves to the
-sides (the Dynamic Island) and the bottom; iOS shows no status bar in landscape.
+Design the page upright at 874 × 402, then turn the phone in its scene a quarter turn
+counter-clockwise as the camera sees it, so its top is on the left (`--landscape right` for the
+other way round). The page is drawn upright on it. The safe area moves to the sides (the Dynamic
+Island) and the bottom; iOS shows no status bar in landscape.
 
 **Pictures inside a screen** (a camera frame with detection boxes around the visitors): put the
 photo next to `index.html`, run `xds grid . screens/<id>/photo.jpg` to read where each subject is
 in % of the photo, and position the boxes in % over an element with the photo's aspect ratio.
 Ask for a real photo of the place the product is used; stock photos rarely fit the story.
 
-On a later slide, show another screen on the same phone with a new render node:
-`"data": { "object": "iphone-17-pro", "screens": { "Screen": "settings" } }`. For the laptop, use
-`--device macbook` and `--library macbook-pro-14`. Other presets: `iphone` (393 × 852),
+**Which screen a mesh shows** is the object's custom property `xds_screen` in the scene (in
+Blender: Object properties ▸ Custom Properties), set by `--screen`. To show another screen on a
+later slide's phone, set that scene's screen mesh to it, in Blender or with a script:
+`bpy.data.scenes["s3"].objects["Screen.001"]["xds_screen"] = "settings"` (`xds scene list`
+names each scene's screen meshes). For the laptop, use `--device macbook` and `--library
+macbook-pro-14`. Other presets: `iphone` (393 × 852),
 `iphone-max` (430 × 932), `android` (412 × 915), `ipad` (820 × 1180), `desktop` (1440 × 900), or
-`--width W --height H --scale S`. Use the preset the model names (`xds model library`); otherwise
-`xds check` reports `SCREEN_ASPECT_MISMATCH`.
+`--width W --height H --scale S`. Use the preset the model names (`xds model library`): a page
+of another shape is stretched to fit the screen mesh.
 
 **Toolkit** (no build step, works offline):
 
@@ -616,33 +587,7 @@ The page gets the CSS variables `--safe-top/right/bottom/left` and `data-device`
   renderer's tone curve, so the page's own colors show (the brightest, most saturated reds and
   blues come out a little darker, never paler).
 
-## 7. The backdrop
-
-What the products stand in front of. It is part of the scene, rendered with it, so it shares its
-light and catches the products' shadows. Set it once for the project and override fields per
-slide:
-
-```jsonc
-"backdrop": { "kind": "solid", "color": "paper" }              // a flat color, exact to the hex
-"backdrop": { "kind": "solid", "color": "night", "shadow": false }   // …without the products' shadows
-"backdrop": { "kind": "sweep", "color": "stone", "floor": "moss" }   // a studio paper roll
-```
-
-| Field | Meaning |
-| --- | --- |
-| `kind` | `solid`: the color, flat and exact, with the products' shadows falling on it. `sweep`: a seamless studio cyclorama behind the products (a floor curving up into a wall, opposite the camera), lit by its own background and floor lights, so the wall reads about its color behind the product and falls off towards the edges |
-| `color` | a brand token or `#rrggbb`: the flat color, or the sweep's wall |
-| `floor` | `sweep` only: the floor's color (default: the wall's) |
-| `shadow` | `solid` only: `false` leaves the products' shadows off |
-
-A **solid** backdrop suits graphic slides, flat brand colors and slides without products (they
-need no render at all). A **sweep** gives a photographic studio look: the product sits on a real
-floor with a real shadow, and the wall shades with the light. Pick colors with contrast against
-the product (a dark product on a light sweep, or a `rim` look on a dark one). Patterns,
-gradients and glows are not backdrops; put an image node on top only if the slide really needs
-one.
-
-## 8. Fonts
+## 7. Fonts
 
 ```bash
 xds fonts fetch . "General Sans"    # any Fontshare family
@@ -652,13 +597,14 @@ This downloads the family once into xds's shared font library and registers its 
 `fonts` with `xds:fonts/…` paths. Roles can then use it. Don't put font files in the project
 yourself. `xds fonts library` lists the families already available offline.
 
-## 9. Don'ts
+## 8. Don'ts
 
 - Don't edit `cache/`, `export/`, `.migrate-backup/` or `.snapshots/`, and don't hand-edit the
   `fonts` or `screens` entries. Use the commands.
 - Don't move a related block by its box: change its gap, offset or pin, or remove the relation.
   Don't compute coordinates a relation or a layout can say.
 - Don't copy device models, logos or fonts into the project, and don't leave this folder.
-- Don't fake a backdrop with a full-canvas image node: set `backdrop`, which the product stands
-  in and shadows.
+- Don't fake the set with a full-canvas image node: build it in the scene, where the product
+  stands in it and shadows it.
+- Don't describe 3D in project.json; it has no fields for it. The scene is the .blend.
 - Don't use lorem ipsum, and don't add exceptions just to pass the audit.

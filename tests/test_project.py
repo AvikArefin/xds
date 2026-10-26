@@ -18,9 +18,10 @@ def test_init_is_valid_and_content_neutral(blank):
     assert loaded.ok, loaded.findings
     p = loaded.project
     assert len(p.slides) == 1 and p.slides[0].nodes == []
-    assert p.backdrop.kind == "solid" and p.backdrop.color == "paper"  # the scene paints the canvas
+    assert p.blend == "scene.blend" and p.slides[0].scene == "s1"  # Blender's scene, behind the 2D
+    assert (blank / "scene.blend").read_bytes() == (proj.RESOURCES / "template" / "scene.blend").read_bytes()
     assert not (blank / "designs").exists()
-    assert p.objects == [] and p.brand.typography == {}
+    assert p.brand.typography == {}
     assert (blank / "AGENTS.md").exists()
 
 
@@ -30,9 +31,16 @@ def test_hash_changes_with_any_source_file(blank):
     (blank / "cache" / "x").write_text("derived")
     (blank / "sources").mkdir(exist_ok=True)
     (blank / "sources" / "a.blend").write_text("ignored")
+    (blank / "scene.blend1").write_text("Blender's backup")
     assert proj.source_hash(blank) == h1
     (blank / "assets" / "a.png").write_bytes(b"x")
-    assert proj.source_hash(blank) != h1
+    h2 = proj.source_hash(blank)
+    assert h2 != h1
+    with (blank / "scene.blend").open("ab") as f:  # saved in Blender
+        f.write(b"x")
+    assert proj.source_hash(blank) != h2
+    assert proj.is_source_path(blank, blank / "scene.blend") and proj.is_source_path(blank, blank / "scenes" / "a.blend")
+    assert not proj.is_source_path(blank, blank / "scene.blend1")
 
 
 def test_unknown_fields_are_rejected(blank):
@@ -50,20 +58,44 @@ def test_old_schema_version_needs_migration(blank):
 def test_reference_checks(blank):
     def add(d):
         d["brand"]["typography"]["headline"] = {"level": "headline", "font": "Nope"}
-        d["brand"]["colors"][0]["name"] = "paper2"   # the template's backdrop now names no token
         d["slides"][0]["nodes"] = [
             {"id": "t", "name": "T", "layer": "type", "box": {"x": 0, "y": 0, "w": 10, "h": 10},
              "data": {"text": "Hi", "role": "kicker", "color": "red"}},
             {"id": "i", "name": "I", "layer": "image", "box": {"x": 0, "y": 0, "w": 10, "h": 10},
              "data": {"asset": "nope"}},
-            {"id": "r", "name": "R", "layer": "render", "data": {"object": "nope"}},
         ]
         d["assets"] = [{"id": "esc", "path": "../x.png", "kind": "image"}]
+        d["slides"].append({"id": "s2", "scene": "s2", "blend": "scenes/missing.blend", "nodes": []})
     edit(blank, add)
     assert set(codes(proj.load(blank))) >= {
-        "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE", "UNKNOWN_ASSET", "UNKNOWN_OBJECT", "PATH_ESCAPE"}
-    paths = {f.path for f in proj.load(blank).findings if f.rule == "UNKNOWN_COLOR"}
-    assert "backdrop.color" in paths
+        "UNKNOWN_FONT", "UNKNOWN_COLOR", "UNKNOWN_ROLE", "UNKNOWN_ASSET", "PATH_ESCAPE", "MISSING_FILE"}
+    paths = {f.path for f in proj.load(blank).findings if f.rule == "MISSING_FILE"}
+    assert paths == {"slides[1].blend"}
+
+
+def test_scene_files(blank):
+    edit(blank, lambda d: d.pop("blend"))
+    assert [(f.rule, f.path) for f in proj.load(blank).findings] == [("NO_SCENE_FILE", "slides[0].scene")]
+    edit(blank, lambda d: d.update(blend="scene.png"))
+    assert codes(proj.load(blank)) == ["SCENE_FILE"]
+    edit(blank, lambda d: d.update(blend="../elsewhere.blend"))
+    assert codes(proj.load(blank)) == ["PATH_ESCAPE"]
+
+
+def test_scene_names_are_checked_against_what_blender_reported(blank):
+    """No Blender in the gate: it reads the description the renderer cached for this file."""
+    from xds import scene
+
+    edit(blank, lambda d: d["slides"][0].update(scene="nope"))
+    assert proj.load(blank).ok  # nothing known about the file yet
+    blend = blank / "scene.blend"
+    cache = blank / scene.SCENE_DIR / f"info-{scene.fingerprint(blend)}-{scene.renderer_version()}.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps({"scenes": [{"name": "s1", "camera": "Camera", "engine": "CYCLES",
+                                             "screens": {"Phone": "home"}}], "libraries": [], "missing": []}))
+    assert codes(proj.load(blank)) == ["UNKNOWN_SCENE"]
+    edit(blank, lambda d: d["slides"][0].update(scene="s1"))
+    assert codes(proj.load(blank)) == ["UNKNOWN_SCREEN"]
 
 
 def test_structural_rules_cannot_be_waived(blank):
@@ -96,15 +128,17 @@ def test_save_rejects_invalid_without_touching_the_file(blank):
     assert not (blank / "project.json.tmp").exists()
 
 
-def test_save_keeps_agent_only_fields(blank):
-    def add(d):
-        d["assets"] = []
-        d["objects"] = [{"id": "box", "name": "Box", "kind": "box", "pose": {}}]
-        d["slides"][0]["nodes"] = [{"id": "r", "name": "R", "layer": "render",
-                                     "data": {"object": "box", "screens": {"Screen": "x"}}}]
-    doc = edit(blank, add)
-    p = Project.model_validate(doc)
-    assert p.to_json()["slides"][0]["nodes"][0]["data"]["screens"] == {"Screen": "x"}
+def test_the_3d_scene_is_not_in_the_file(blank):
+    """Blender owns it: lighting, backdrop, camera and render nodes are not fields any more."""
+    for patch in ({"lighting": {"look": "rim"}}, {"backdrop": {"kind": "solid", "color": "paper"}}, {"objects": []}):
+        doc = json.loads((blank / "project.json").read_text())
+        doc.update(patch)
+        with pytest.raises(Exception):
+            Project.model_validate(doc)
+    doc = json.loads((blank / "project.json").read_text())
+    doc["slides"][0]["nodes"] = [{"id": "r", "layer": "render", "data": {"object": "box"}}]
+    with pytest.raises(Exception):
+        Project.model_validate(doc)
 
 
 def test_paths_stay_inside(blank):
@@ -119,7 +153,7 @@ def test_project_agents_md_is_self_contained(blank):
     text = (blank / "AGENTS.md").read_text()
     assert "docs/" not in text and ".md)" not in text and "uv run" not in text
     for must in ("xds guide", "xds model library", "xds screen add", "xds fonts fetch",
-                 "\"backdrop\"", "\"mode\": \"frame\""):
+                 "xds scene add-model", "xds scene open", "\"scene\""):
         assert must in text, must
     assert not (blank / "fonts").exists()  # fonts come from the xds font library
 
@@ -260,7 +294,7 @@ def test_master_nodes_are_checked_and_shown(blank):
         ]}
         d["slides"][0]["nodes"].append({"id": "t-on-slide", "layer": "type", "box": {"x": 5, "y": 10, "w": 50, "h": 5},
                                         "data": {"text": "Hi", "role": "body"}})
-        d["slides"].append({"id": "s2", "nodes": [], "master": False})
+        d["slides"].append({"id": "s2", "scene": "s1", "nodes": [], "master": False})
     edit(blank, add)
     loaded = proj.load(blank)
     found = {(f.rule, f.path) for f in loaded.findings}

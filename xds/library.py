@@ -1,13 +1,16 @@
 """The xds library: device models and brand logos that ship with xds, and the shared font library
 (fonts.py).
 
-Projects reference a library model by an asset path starting with `xds:` (for example
-`xds:models/iphone-17-pro/model.glb`) instead of copying the file. `resolve` maps that path into
-`xds/library/`; `project.resolve_asset` sends `xds:` paths here and everything else into the
-project. `xds model vendor` copies a library model into a project that has to travel without xds.
+A project's Blender scene links a library model from its `model.blend` (`xds scene add-model
+--library`, or the "xds models" asset library in Blender) instead of copying it. Logos and fonts
+are referenced from project.json by a path starting with `xds:` (`xds:brands/cortextech/...`);
+`resolve` maps that path into `xds/library/`, and `project.resolve_asset` sends `xds:` paths
+here and everything else into the project.
 
 Each model is a folder `xds/library/models/<id>/` with `model.glb` (normalized to the model
-conventions by `scripts/build_library_models.py`) and `model.json`:
+conventions by `scripts/build_library_models.py`), `model.json`, and `model.blend`, the Blender
+library a project's scene links the model from (built from the other two by `blend`, on demand,
+and not committed):
 
     { "name": "...", "description": "...",
       "screens": { "<mesh>": { "device": "<screens.DEVICES key>" } },
@@ -40,11 +43,6 @@ def is_library_path(rel: str) -> bool:
     return rel.startswith(PREFIX)
 
 
-def model_path(model_id: str) -> str:
-    """The asset path a project stores for a library model."""
-    return f"{PREFIX}models/{model_id}/model.glb"
-
-
 def resolve(rel: str) -> Path:
     """Resolve an `xds:` path inside the library, refusing anything that leaves it."""
     inner = rel[len(PREFIX):]
@@ -60,14 +58,38 @@ def resolve(rel: str) -> Path:
 
 
 def models() -> list[dict[str, Any]]:
-    """Every library model: id, asset path, and its model.json."""
+    """Every library model: id, size, and its model.json."""
     out = []
     for d in sorted((DIR / "models").iterdir()):
         meta_file, glb = d / "model.json", d / "model.glb"
         if d.is_dir() and meta_file.is_file() and glb.is_file():
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            out.append({"id": d.name, "path": model_path(d.name), "bytes": glb.stat().st_size, **meta})
+            out.append({"id": d.name, "bytes": glb.stat().st_size, **meta})
     return out
+
+
+def blend(model_id: str) -> Path:
+    """The model's Blender library (`xds/blender/library.py`), built when it is missing or older
+    than its model.glb or model.json. Projects link it; they never copy the model."""
+    from .render3d import run_blender
+
+    d = DIR / "models" / model_id
+    glb, meta, out = d / "model.glb", d / "model.json", d / "model.blend"
+    if not glb.is_file() or not meta.is_file():
+        model(model_id)  # raises UNKNOWN_LIBRARY_MODEL
+    if out.is_file() and out.stat().st_mtime >= max(glb.stat().st_mtime, meta.stat().st_mtime):
+        return out
+    tmp = out.with_name(".model-building.blend")
+    run_blender(Path(__file__).parent / "blender" / "library.py", [str(meta), str(glb), str(tmp), model_id])
+    if not tmp.is_file():
+        raise XdsError("BLENDER_FAILED", f"Blender did not write the library file for '{model_id}'", status=500)
+    tmp.replace(out)
+    return out
+
+
+def ensure_blends() -> list[Path]:
+    """Every library model's Blender library, built where missing or out of date."""
+    return [blend(m["id"]) for m in models()]
 
 
 def model(model_id: str) -> dict[str, Any]:

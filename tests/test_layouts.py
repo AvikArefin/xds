@@ -103,21 +103,19 @@ def test_replace_and_new(blank):
     doc["slides"][0]["nodes"].append({"id": "old", "layer": "type", "box": {"x": 1, "y": 1, "w": 50, "h": 10},
                                       "layout": {"group": "g"}, "data": {"text": "Old", "role": "body"}})
     doc["slides"][0]["groups"] = {"g": {"direction": "row"}}
-    doc["objects"] = [{"id": "box", "name": "Box", "kind": "box"}]
-    doc["slides"][0]["nodes"].append({"id": "obj", "layer": "render", "data": {"object": "box"}})
     out, r = layouts.apply(doc, "s1", "hero-left", mode="replace")
     slide = out["slides"][0]
     assert r["replaced"] == ["old"] and "g" not in (slide.get("groups") or {}) and "intro" in slide["groups"]
-    assert [n["id"] for n in slide["nodes"] if n["layer"] == "render"] == ["obj"]   # the scene stays
-    obj = next(n for n in slide["nodes"] if n["id"] == "obj")
-    assert r["subject"]["node"] == "obj" and obj["data"]["place"] == {"x": 72, "y": 58, "height": 55}
+    assert slide["scene"] == "s1"                                                   # the scene stays
+    # where the product belongs is a hint for whoever frames the Blender scene
+    assert r["subject"] == {"scene": "s1", "place": {"x": 72, "y": 58, "height": 55}}
+    assert any("frame scene 's1'" in n for n in r["notes"])
 
-    doc["slides"][0]["backdrop"] = {"kind": "sweep"}
+    doc["slides"][0]["blend"] = "scenes/hero.blend"
     out, r = layouts.apply(doc, "s1", "hero-centered", mode="new")
     assert [s["id"] for s in out["slides"]] == ["s1", "s2"] and r["slide"] == "s2"
     s2 = out["slides"][1]
-    assert s2["backdrop"] == {"kind": "sweep"}   # the new slide stands in front of the same backdrop
-    assert any("add a model" in n for n in r["notes"])
+    assert (s2["scene"], s2["blend"]) == ("s1", "scenes/hero.blend")   # it shows the same scene
     assert out["slides"][0]["nodes"][0]["id"] == "old"   # the source slide is untouched
 
 
@@ -129,8 +127,6 @@ def test_group_variants_follow_the_orientation(blank):
     assert g["direction"] == "column" and g["pin"]["left"] == {"to": "margin"}
     _, r = layouts.apply(doc, "s1", "stacked-centered", mode="replace")
     doc2 = ready(blank)
-    doc2["objects"] = [{"id": "box", "name": "Box", "kind": "box"}]
-    doc2["slides"][0]["nodes"].append({"id": "obj", "layer": "render", "data": {"object": "box"}})
     doc2["format"] = FORMATS["landscape"]
     _, r = layouts.apply(doc2, "s1", "stacked-centered", mode="replace")
     assert r["subject"]["place"]["height"] == 52   # the landscape variant of the hint

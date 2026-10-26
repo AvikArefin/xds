@@ -1,9 +1,17 @@
-"""v3 → v4: the scene renderer draws the backdrop; ground nodes and designs go (m0004)."""
+"""v3 → v4: the scene renderer draws the backdrop; ground nodes and designs go (m0004). What the
+step makes is checked on the raw v4 document (`upgrade_raw`); a full `xds migrate` goes on to v5
+and has Blender build scene.blend from it."""
 
 import json
 
+import pytest
+
 from xds import migrate
 from xds import project as proj
+
+from .conftest import has_blender, upgrade_raw
+
+blender = pytest.mark.skipif(not has_blender(), reason="needs Blender: the migration builds scene.blend")
 
 
 def design(name: str, params: list[tuple[str, str, str]]) -> str:
@@ -31,7 +39,7 @@ def text(id: str, **extra) -> dict:
 def v3(root, slides, designs, **project):
     """Write a v3 project.json (and its designs/) over the blank v4 template."""
     doc = json.loads((root / "project.json").read_text())
-    doc.pop("backdrop")
+    doc.pop("blend")
     doc["schemaVersion"] = 3
     doc["layerOrder"] = ["ground", "render", "image", "type"]
     doc["brand"]["colors"] += [{"name": "night", "hex": "#101010"}, {"name": "moss", "hex": "#1d2620"}]
@@ -42,6 +50,7 @@ def v3(root, slides, designs, **project):
     doc["slides"] = slides
     doc.update(project)
     (root / "project.json").write_text(json.dumps(doc))
+    (root / "scene.blend").unlink()  # v3 had none
     (root / "designs").mkdir(exist_ok=True)
     for name, svg in designs.items():
         (root / "designs" / f"{name}.svg").write_text(svg)
@@ -62,9 +71,8 @@ def test_backgrounds_become_backdrops(blank):
         "stage": design("Stage", [("glow", "color", "paper"), ("base", "color", "moss"), ("halo", "number", 0.2)]),
         "sweep": design("Sweep", [("wall", "color", "#e9e6e1")]),
     })
-    rep = migrate.run(blank)
-    assert rep["ok"] and rep["steps"] == ["m0004_scene_paints_backdrop"] and rep["toVersion"] == 4, rep["unresolved"]
-    doc = json.loads((blank / "project.json").read_text())
+    doc, report = upgrade_raw(blank, 4)
+    assert not report.unresolved
     assert doc["backdrop"] == {"kind": "solid", "color": "night"}            # the most common
     slides = {s["id"]: s for s in doc["slides"]}
     assert "backdrop" not in slides["a"] and "backdrop" not in slides["b"]
@@ -74,12 +82,9 @@ def test_backgrounds_become_backdrops(blank):
     assert slides["f"]["backdrop"] == {"color": "moss"}
     assert all(n["layer"] != "ground" for s in doc["slides"] for n in s["nodes"])
     assert "layerOrder" not in doc
-    assert not (blank / "designs").exists()                                    # retired into the backup
-    bdir = (blank / rep["backup"]).parent
-    assert (bdir / "designs" / "stage.svg").exists()
-    note = next(n for n in rep["notes"] if n.startswith("pattern backgrounds removed"))
+    assert "designs/stage.svg" in report.retire                                # into the backup
+    note = next(n for n in report.notes if n.startswith("pattern backgrounds removed"))
     assert all(f"{sid} (stage)" in note for sid in "cef") and "a (" not in note  # each loss, said
-    assert proj.load(blank).ok
 
 
 def test_relations_shadows_stacks_and_masters(blank):
@@ -95,9 +100,8 @@ def test_relations_shadows_stacks_and_masters(blank):
     ], {"solid": design("Solid", [("color", "color", "#ffffff")])},
        lighting={"look": "softbox", "shadow": "soft"},
        master={"nodes": [ground("m-bg", "solid", {"color": "paper"})]})
-    rep = migrate.run(blank)
-    assert rep["ok"], rep["unresolved"]
-    doc = json.loads((blank / "project.json").read_text())
+    doc, report = upgrade_raw(blank, 4)
+    assert not report.unresolved
     a, b = doc["slides"]
     assert doc["master"]["nodes"] == [] and "shadow" not in doc["lighting"]
     assert a["lighting"] == {"look": "rim"} and a["backdrop"] == {"shadow": False}  # shadow none → no shadow
@@ -107,7 +111,6 @@ def test_relations_shadows_stacks_and_masters(blank):
     assert "groups" not in a                                                    # its only member was a ground
     assert "layout" not in b["nodes"][0]                                        # anchored to a removed node
     assert doc["backdrop"]["color"] in ("night", "paper")
-    assert proj.load(blank).ok
 
 
 def test_no_color_anywhere_is_unresolved(blank):
@@ -130,21 +133,51 @@ def test_only_patterns_is_unresolved(blank):
     assert (blank / "project.json").read_text() == before
 
 
+@blender
 def test_v2_files_go_all_the_way(blank):
-    """A v2 page color becomes a solid ground (m0003) and then the backdrop (m0004)."""
+    """A v2 page color becomes a solid ground (m0003), the backdrop (m0004), and the world of the
+    slide's scene in scene.blend (m0005), rendering exactly as that color."""
+    from PIL import Image
+
+    from xds import render3d, scene
+
     doc = json.loads((blank / "project.json").read_text())
-    doc.pop("backdrop")
+    doc.pop("blend")
     doc["schemaVersion"] = 2
     doc["brand"]["colors"].append({"name": "night", "hex": "#101010"})
     doc["slides"] = [{"id": "a", "background": "night", "nodes": []}]
     (blank / "project.json").write_text(json.dumps(doc))
+    (blank / "scene.blend").unlink()
     rep = migrate.run(blank)
-    assert rep["ok"] and rep["steps"] == ["m0003_ground_paints_canvas", "m0004_scene_paints_backdrop"]
+    assert rep["ok"] and rep["steps"] == ["m0003_ground_paints_canvas", "m0004_scene_paints_backdrop",
+                                          "m0005_blender_owns_the_scene"]
     out = json.loads((blank / "project.json").read_text())
-    assert out["backdrop"] == {"kind": "solid", "color": "night"} and out["slides"][0]["nodes"] == []
-    assert not (blank / "designs").exists() and proj.load(blank).ok
+    assert out["blend"] == "scene.blend" and out["slides"][0]["scene"] == "a"
+    assert "backdrop" not in out and not (blank / "designs").exists()
+    p = proj.load(blank).require()
+    r = render3d.SceneRenderer()
+    try:
+        spec = r.prepare(blank, p, p.slides[0])
+        res = r.render(blank, spec, "preview", scene.quality("preview", spec))
+    finally:
+        r.close()
+    assert Image.open(res.png).convert("RGB").getpixel((10, 10)) == (0x10, 0x10, 0x10)
 
 
+@blender
+def test_designs_and_the_old_guide_go_into_the_backup(blank):
+    v3(blank, [{"id": "a", "nodes": [ground("a-bg", "solid", {"color": "night"})]},
+               {"id": "b", "nodes": [ground("b-bg", "stage", {"base": "moss"})]}],
+       {"solid": design("Solid", [("color", "color", "#ffffff")]),
+        "stage": design("Stage", [("base", "color", "moss")])})
+    rep = migrate.run(blank)
+    assert rep["ok"], rep["unresolved"]
+    bdir = (blank / rep["backup"]).parent
+    assert not (blank / "designs").exists() and (bdir / "designs" / "stage.svg").exists()
+    assert (blank / "scene.blend").is_file() and proj.load(blank).ok
+
+
+@blender
 def test_migration_refreshes_agents_md(blank):
     v3(blank, [{"id": "a", "nodes": [ground("a-bg", "solid", {"color": "night"})]}],
        {"solid": design("Solid", [("color", "color", "#ffffff")])})

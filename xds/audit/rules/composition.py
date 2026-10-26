@@ -95,12 +95,17 @@ def position_near_miss(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
                 break
 
 
+SCENE_STANDOUT = 0.1  # OKLab lightness: a scene pixel this far from the background counts as mass
+
+
 @rule("LOPSIDED", family=FAMILY, severity="info", thresholds=("lopsided",))
 def lopsided(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Balance: the visual mass shouldn't pile up on one side.
 
-    Mass = the alpha of the 2D layers (images, ornaments, type) and the products' bounds (where
-    the scene renderer says they landed) × their lightness contrast with the median background.
+    Mass = the alpha of the 2D layers (images, ornaments, type) × their lightness contrast with
+    the median background, plus the scene's own pixels where they stand out from it (the
+    product, not the backdrop's gentle falloff: more than `SCENE_STANDOUT` in OKLab lightness).
+    The scene is read from Blender's picture: xds doesn't know where the products are.
     """
     if s.lightness is None:
         return
@@ -109,13 +114,11 @@ def lopsided(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
         m = s.mask(layer)
         if m is not None:
             alpha = np.maximum(alpha, m)
-    if s.render_nodes:
-        alpha = np.maximum(alpha, s.rect_mask([R.of(n.box) for n in s.render_nodes]).astype(np.float32))
-    if not alpha.any():
-        return
     bg = s.lightness[alpha < 0.5]
     base = float(np.median(bg)) if bg.size else 0.5
-    mass = alpha * np.abs(s.lightness - base)
+    contrast = np.abs(s.lightness - base)
+    scene = np.where((alpha < 0.5) & (contrast > SCENE_STANDOUT), 1.0, 0.0).astype(np.float32)
+    mass = np.maximum(alpha, scene) * contrast
     total = float(mass.sum())
     if total <= 0:
         return
@@ -142,7 +145,7 @@ def crowded(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Negative space is what makes a layout breathe."""
     c = s.guide.content
     area = R.from_edges(c["x0"], c["y0"], c["x1"], c["y1"])
-    covered = s.rect_mask([r for n in s.text_nodes for r in s.line_rects(n)] + [R.of(n.box) for n in s.render_nodes])
+    covered = s.rect_mask([r for n in s.text_nodes for r in s.line_rects(n)])
     img = s.mask("image")
     if img is not None:
         covered |= img > 0.5
@@ -157,14 +160,14 @@ def crowded(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
         nodes=[i for b in s.blocks for i in b.ids], region=area,
         message=f"Content covers {pct:.0f} % of the content area.",
         measured={"coveragePct": round(pct, 1)}, expected={"coveragePctMax": t["crowded"]},
-        fix="Free space: shrink the images or the product (camera.height, place.height), or cut text",
+        fix="Free space: shrink the images, or cut text",
     )
 
 
 @rule("TOO_MANY_ELEMENTS", family=FAMILY, severity="warn", thresholds=("blocks",))
 def too_many_elements(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """A glance takes in a handful of things; more is clutter."""
-    count = len(s.text_nodes) + len(s.image_nodes) + len(s.render_nodes)
+    count = len(s.text_nodes) + len(s.image_nodes)
     if count <= t["blocks"]:
         return
     yield Hit(

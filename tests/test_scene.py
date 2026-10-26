@@ -1,17 +1,20 @@
-"""The scene renderer's plain-Python parts (no Blender): framing, placement, the light rig, the
-view transform's inverse, and the scene spec and its cache key."""
+"""The scene renderer: the slide's spec and its cache key, the view transform's inverse for
+screens, latest-wins, and (with Blender) a real render of the template's scene. Also the plain
+math of the legacy studio the v5 migration builds scenes with (framing, placement, the rig)."""
 
 import json
 import math
 import threading
+import time
 
 import numpy as np
 import pytest
 
 from xds import project as proj, render3d, scene
-from xds.blender import framing, looks
+from xds.blender import color
+from xds.blender.legacy import framing, looks
 
-from .conftest import edit
+from .conftest import edit, has_blender
 
 
 def box_points(cx=0.0, cy=0.5, cz=0.0, w=0.4, h=1.0, d=0.2):
@@ -97,7 +100,7 @@ def _lin(c):
 def test_screens_come_through_the_view_transform_as_designed():
     colors = np.array([[255, 255, 255], [0, 0, 0], [128, 128, 128], [250, 250, 245], [200, 40, 40],
                        [30, 144, 255], [17, 17, 17], [255, 0, 0]]) / 255
-    back = np.array([looks.pbr_neutral(tuple(x)) for x in looks.inverse_neutral(_lin(colors))])
+    back = np.array([color.pbr_neutral(tuple(x)) for x in color.inverse_neutral(_lin(colors))])
     got = np.round(_srgb(back) * 255)
     want = np.round(colors * 255)
     assert np.abs(got[:5] - want[:5]).max() <= 1                     # exact (whites within a step)
@@ -109,61 +112,73 @@ def test_screens_come_through_the_view_transform_as_designed():
 
 # --- the spec and its key ------------------------------------------------------------------------
 
-def with_scene(root):
+INFO = {"scenes": [{"name": "s1", "camera": "Camera", "engine": "CYCLES", "screens": {"Phone screen": "home"}},
+                   {"name": "s2", "camera": "Camera.001", "engine": "CYCLES", "screens": {}}],
+        "libraries": [], "missing": []}
+
+
+def with_text(root):
     def fn(d):
-        d["brand"]["colors"].append({"name": "night", "hex": "#101820"})
-        d["objects"] = [{"id": "cube", "name": "Cube", "kind": "box", "params": {"width": 0.2}}]
         d["slides"][0]["nodes"] = [
-            {"id": "c", "layer": "render", "data": {"object": "cube", "pose": {"rotation": [0, 30, 0]}}},
             {"id": "t", "layer": "type", "box": {"x": 5, "y": 5, "w": 50, "h": 10}, "data": {"text": "Hi", "role": "body"}},
         ]
         d["brand"]["typography"] = {"body": {"level": "body", "font": "Inter"}}
         d["fonts"] = [{"family": "Inter", "path": "fonts/Inter.woff2"}]
+        d["screens"] = [{"id": "home", "path": "screens/home/index.html", "width": 393, "height": 852}]
     (root / "fonts").mkdir(exist_ok=True)
     (root / "fonts" / "Inter.woff2").write_bytes(b"")
+    (root / "screens" / "home").mkdir(parents=True, exist_ok=True)
+    (root / "screens" / "home" / "index.html").write_text("<body>home</body>")
     edit(root, fn)
     return proj.load(root).require()
 
 
+def spec_of(root, p, pngs=None):
+    png = root / "home.png"
+    if not png.exists():
+        png.write_bytes(b"page v1")
+    return scene.slide_spec(root, p, p.slides[0], INFO, root / "scene.blend", pngs or {"home": png})
+
+
 def test_the_spec_is_what_blender_needs(blank):
-    p = with_scene(blank)
-    spec = scene.slide_spec(blank, p, p.slides[0], {})
-    assert spec["backdrop"] == {"kind": "solid", "color": "#f2f1ee", "floor": None, "shadow": True}
-    assert [o["node"] for o in spec["objects"]] == ["c"]                          # no text in it
-    assert spec["objects"][0]["pose"] == {"position": [0, 0, 0], "rotation": [0, 30, 0], "scale": [1, 1, 1]}
-    assert spec["lighting"]["look"] == "softbox" and spec["camera"] is None
-    assert scene.needs_render(spec)
+    p = with_text(blank)
+    spec = spec_of(blank, p)
+    assert spec["file"] == str(blank / "scene.blend") and spec["scene"] == "s1"
+    assert (spec["width"], spec["height"]) == (1080, 1350)
+    assert spec["screens"] == {"home": {"png": str(blank / "home.png"), "orientation": "portrait"}}
+    assert "nodes" not in spec                                                    # no text in it
+
+
+def test_a_slide_names_a_scene_the_file_has(blank):
+    p = with_text(blank)
+    edit(blank, lambda d: d["slides"][0].update(scene="nope"))
+    p = proj.load(blank).require()
+    with pytest.raises(proj.XdsError) as e:
+        spec_of(blank, p)
+    assert e.value.code == "UNKNOWN_SCENE" and "s1, s2" in e.value.message
 
 
 def test_the_key_follows_the_scene_not_the_text(blank):
-    p = with_scene(blank)
-    q = scene.quality("final", p)
-    key = scene.scene_key(scene.slide_spec(blank, p, p.slides[0], {}), q)
-    edit(blank, lambda d: d["slides"][0]["nodes"][1]["data"].update(text="A new headline"))
+    p = with_text(blank)
+    q = scene.quality("final")
+    key = scene.scene_key(spec_of(blank, p), q)
+    edit(blank, lambda d: d["slides"][0]["nodes"][0]["data"].update(text="A new headline"))
     p = proj.load(blank).require()
-    assert scene.scene_key(scene.slide_spec(blank, p, p.slides[0], {}), q) == key
-    edit(blank, lambda d: d["slides"][0].update(backdrop={"color": "night"}))
-    p = proj.load(blank).require()
-    spec = scene.slide_spec(blank, p, p.slides[0], {})
-    assert spec["backdrop"]["color"] == "#101820" and scene.scene_key(spec, q) != key
-    assert scene.scene_key(spec, scene.quality("preview", p, spec)) != scene.scene_key(spec, q)
-
-
-def test_a_flat_backdrop_needs_no_render(blank):
-    p = proj.load(blank).require()
-    spec = scene.slide_spec(blank, p, p.slides[0], {})
-    assert not scene.needs_render(spec)
-    r = render3d.SceneRenderer()  # never starts Blender for it
-    res = r.render(blank, spec, "final", scene.quality("final", p, spec))
-    assert res.png is None and res.meta["engine"] == "none" and res.meta["camera"] is None
-    assert r.workers == {}
+    assert scene.scene_key(spec_of(blank, p), q) == key
+    (blank / "scene.blend").write_bytes(b"saved in Blender")                     # the file changed
+    assert scene.scene_key(spec_of(blank, p), q) != key
+    key = scene.scene_key(spec_of(blank, p), q)
+    (blank / "home.png").write_bytes(b"page v2")                                  # the screen changed
+    assert scene.scene_key(spec_of(blank, p), q) != key
+    spec = spec_of(blank, p)
+    assert scene.scene_key(spec, scene.quality("preview", spec)) != scene.scene_key(spec, q)
 
 
 def test_a_newer_request_on_a_slide_supersedes_a_waiting_one(blank, monkeypatch):
     """Latest wins: while one preview renders, a second and a third queue; the second is dropped."""
-    p = with_scene(blank)
-    spec = scene.slide_spec(blank, p, p.slides[0], {})
-    q = scene.quality("preview", p, spec)
+    p = with_text(blank)
+    spec = spec_of(blank, p)
+    q = scene.quality("preview", spec)
     started, release = threading.Event(), threading.Event()
 
     class FakeWorker:
@@ -189,15 +204,17 @@ def test_a_newer_request_on_a_slide_supersedes_a_waiting_one(blank, monkeypatch)
         results[name] = r.render(blank, s, "preview", q, channel="s1")
 
     def variant(i):
-        s = json.loads(json.dumps(spec))
-        s["objects"][0]["pose"]["rotation"] = [0, i, 0]
-        return s
+        return {**spec, "scene": f"s{i}"}
 
     first = threading.Thread(target=ask, args=("first", variant(1)))
     first.start()
     assert started.wait(5)
     second = threading.Thread(target=ask, args=("second", variant(2)))
     second.start()
+    for _ in range(500):  # the second is queued before the third asks
+        if r.seq >= 2:
+            break
+        time.sleep(0.01)
     third = threading.Thread(target=ask, args=("third", variant(3)))
     third.start()
     release.set()
@@ -207,3 +224,30 @@ def test_a_newer_request_on_a_slide_supersedes_a_waiting_one(blank, monkeypatch)
     # and a repeat of a rendered state is served from cache/scene/ without a render
     again = r.render(blank, variant(3), "preview", q, channel="s1")
     assert again is not None and again.cached
+
+
+# --- with Blender --------------------------------------------------------------------------------
+
+blender = pytest.mark.skipif(not has_blender(), reason="needs Blender")
+
+
+@blender
+def test_the_template_scene_renders(blank):
+    """A new project's scene: the paper studio, rendered as a preview and described."""
+    from PIL import Image
+
+    p = proj.load(blank).require()
+    r = render3d.SceneRenderer()
+    try:
+        spec = r.prepare(blank, p, p.slides[0])
+        assert spec["scene"] == "s1" and spec["screens"] == {}
+        res = r.render(blank, spec, "preview", scene.quality("preview", spec))
+        info = r.describe(blank, blank / "scene.blend")
+    finally:
+        r.close()
+    assert [s["name"] for s in info["scenes"]] == ["s1"] and info["scenes"][0]["camera"]
+    assert res.meta["engine"] == "eevee" and res.meta["scene"] == "s1" and not res.meta["transparent"]
+    im = Image.open(res.png).convert("RGB")
+    assert im.size == (640, 800)
+    r_, g, b = im.getpixel((320, 400))
+    assert abs(r_ - 0xF2) <= 2 and abs(g - 0xF1) <= 2 and abs(b - 0xEE) <= 2  # paper, exactly

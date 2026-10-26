@@ -91,29 +91,22 @@ def test_not_a_glb(tmp_path):
     assert "version" in models3d.inspect(v1)["errors"][0]
 
 
-def test_add_registers_and_replace_keeps_poses(blank, tmp_path):
+def test_prepare_copies_into_assets_and_refuses_to_overwrite(blank, tmp_path):
     src = tmp_path / "bottle.glb"
     make_glb(src)
-    res = models3d.add(blank, src, id="bottle", name="Bottle", slide="s1", replace=False)
-    assert res["asset"] == "assets/models/bottle.glb" and res["node"] == "bottle-s1"
-    loaded = proj.load(blank)
-    assert loaded.ok, loaded.findings
-    p = loaded.project
-    assert p.asset("bottle").kind == "model" and p.object("bottle").pose.scale == (1, 1, 1)
-
+    res = models3d.prepare(blank, src, id="bottle")
+    assert res["asset"] == "assets/models/bottle.glb" and res["path"].is_file()
+    assert res["inspection"]["ok"] and not res["converted"]
     with pytest.raises(XdsError) as e:
-        models3d.add(blank, src, id="bottle", slide=None)
+        models3d.prepare(blank, src, id="bottle")
     assert e.value.code == "MODEL_EXISTS"
-
-    edit(blank, lambda d: d["objects"][0]["pose"].update(position=[0.1, 0, 0]))
     make_glb(src, size=(0.3, 0.2, 0.1))
-    models3d.add(blank, src, id="bottle", slide="s1", replace=True)
-    p = proj.load(blank).project
-    assert p.object("bottle").pose.position == (0.1, 0, 0)
-    assert [n.layer for n in p.slides[0].nodes] == ["render"] and len(p.assets) == 1
+    again = models3d.prepare(blank, src, id="bottle", replace=True)
+    assert again["inspection"]["bounds"]["size"][0] == pytest.approx(0.3)
+    assert proj.load(blank).ok                                    # project.json never names it
 
 
-def test_add_converts_gltf_and_keeps_source(blank, tmp_path):
+def test_prepare_converts_gltf_and_keeps_source(blank, tmp_path):
     glb = tmp_path / "a.glb"
     make_glb(glb)
     gltf = tmp_path / "a.gltf"
@@ -125,7 +118,7 @@ def test_add_converts_gltf_and_keeps_source(blank, tmp_path):
     (tmp_path / "a.bin").write_bytes(data[28 + jlen:28 + jlen + blen])
     doc["buffers"][0]["uri"] = "a.bin"
     gltf.write_text(json.dumps(doc))
-    res = models3d.add(blank, gltf, id="a", slide=None)
+    res = models3d.prepare(blank, gltf, id="a")
     assert res["converted"] and res["source"] == "sources/a/a.gltf"
     assert (blank / "sources" / "a" / "a.bin").exists()
     assert models3d.inspect(blank / "assets" / "models" / "a.glb")["triangles"] == 24
@@ -135,53 +128,8 @@ def test_collada_is_refused_with_a_way_out(blank, tmp_path):
     dae = tmp_path / "thing.dae"
     dae.write_text(COLLADA)
     with pytest.raises(XdsError) as e:
-        models3d.add(blank, dae, id="thing", slide="s1")
+        models3d.prepare(blank, dae, id="thing")
     assert e.value.code == "MODEL_FORMAT" and "glTF" in e.value.message
-
-
-def _with_node(root, tmp_path, data, **glb_kw):
-    src = tmp_path / "dev.glb"
-    make_glb(src, **glb_kw)
-    models3d.add(root, src, id="dev", slide="s1")
-    edit(root, lambda d: d["slides"][0]["nodes"][-1]["data"].update(data))
-    return {(f.rule, f.path) for f in proj.load(root).findings}
-
-
-def test_check_parts_clips_and_limits(blank, tmp_path):
-    np_ = "slides[0].nodes[0].data"
-    found = _with_node(blank, tmp_path, {
-        "parts": {"Lid": {"rotate": [-120, 0, 0]}, "Nope": {"hidden": True}},
-        "animation": {"clip": "Open", "time": 3}}, animation=1.0, limits={"rotateX": [-110, 0]})
-    assert ("PART_OUT_OF_RANGE", f"{np_}.parts.Lid.rotate") in found
-    assert ("UNKNOWN_PART", f"{np_}.parts.Nope") in found
-    assert ("UNKNOWN_CLIP", f"{np_}.animation.time") in found
-
-    edit(blank, lambda d: d["slides"][0]["nodes"][0]["data"].update(
-        parts={"Lid": {"rotate": [-90, 0, 0]}}, animation={"clip": "Close", "time": 0}))
-    found = {(f.rule, f.path) for f in proj.load(blank).findings}
-    assert found == {("UNKNOWN_CLIP", f"{np_}.animation.clip")}
-
-
-def test_check_screen_aspect(blank, tmp_path):
-    def add_screen(d, w, h):
-        d["screens"] = [{"id": "home", "path": "screens/home/index.html", "width": w, "height": h}]
-    (blank / "screens" / "home").mkdir(parents=True)
-    (blank / "screens" / "home" / "index.html").write_text("<html></html>")
-    edit(blank, lambda d: add_screen(d, 393, 852))
-    found = _with_node(blank, tmp_path, {"screens": {"Screen": "home"}},
-                       size=(0.075, 0.16, 0.008), screen=(0.069, 0.1495))
-    assert found == set()
-    edit(blank, lambda d: add_screen(d, 393, 700))
-    rules = [f.rule for f in proj.load(blank).findings]
-    assert rules == ["SCREEN_ASPECT_MISMATCH"]
-
-
-def test_check_invalid_model(blank, tmp_path):
-    src = tmp_path / "dev.glb"
-    make_glb(src)
-    models3d.add(blank, src, id="dev", slide="s1")
-    (blank / "assets" / "models" / "dev.glb").write_bytes(b"garbage-garbage-garbage")
-    assert [f.rule for f in proj.load(blank).findings] == ["MODEL_INVALID"]
 
 
 def test_cache_by_hash(tmp_path):
@@ -242,25 +190,10 @@ def test_normalize_front_axes(tmp_path):
         models3d.normalize(src, out, height=1, scale=2)
 
 
-def test_add_normalizes_and_reports_it(blank, tmp_path):
+def test_prepare_normalizes_and_reports_it(blank, tmp_path):
     src = tmp_path / "bell.glb"
     make_glb(src, size=(2.2, 6.6, 1.0), offset=(0, -3.3, 0))
-    res = models3d.add(blank, src, id="bell", front="-z", height=0.16)
+    res = models3d.prepare(blank, src, id="bell", front="-z", height=0.16)
     assert res["normalized"]["scale"] == pytest.approx(0.16 / res["normalized"]["before"]["size"][1], rel=1e-4)
     assert res["inspection"]["bounds"]["size"][1] == pytest.approx(0.16)
-    assert models3d.add(blank, src, id="bell2")["normalized"] is None
-
-
-def test_check_landscape_screen_aspect(blank, tmp_path):
-    def add_screen(d, w, h, orientation):
-        d["screens"] = [{"id": "cam", "path": "screens/cam/index.html", "width": w, "height": h,
-                         "orientation": orientation}]
-    (blank / "screens" / "cam").mkdir(parents=True)
-    (blank / "screens" / "cam" / "index.html").write_text("<html></html>")
-    edit(blank, lambda d: add_screen(d, 852, 393, "landscape-left"))
-    found = _with_node(blank, tmp_path, {"screens": {"Screen": "cam"}},
-                       size=(0.075, 0.16, 0.008), screen=(0.069, 0.1495))
-    assert found == set()
-    edit(blank, lambda d: add_screen(d, 852, 393, "portrait"))
-    f = [f for f in proj.load(blank).findings if f.rule == "SCREEN_ASPECT_MISMATCH"]
-    assert len(f) == 1
+    assert models3d.prepare(blank, src, id="bell2")["normalized"] is None

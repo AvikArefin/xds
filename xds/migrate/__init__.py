@@ -1,8 +1,10 @@
 """`xds migrate`: upgrade a project's `project.json` to the current schema (data-models §6).
 
 Two passes: the explicit version steps (`migrate/steps/`), then the conform pass
-(`migrate/conform.py`). Nothing is written when anything is unresolved, on `dry_run`, or when the
-file is already canonical. Before writing, the old file is copied to
+(`migrate/conform.py`). A step may ask for a .blend to be built (`report.blend`, v5's scene
+file): Blender builds it next, and a failed build stops the migration like anything unresolved.
+Nothing is written when anything is unresolved, on `dry_run`, or when the file is already
+canonical. Before writing, the old file is copied to
 `.migrate-backup/<YYYYMMDD-HHMMSS>/project.json`.
 """
 
@@ -72,6 +74,9 @@ def run(root: Path, *, dry_run: bool = False, conform_only: bool = False) -> dic
     else:
         doc = upgrade(_with_side_files(root, doc), report)
     result = conform_pass.conform(doc, report) if doc is not None and not report.unresolved else None
+    built = _build_blend(root, report, dry_run) if result is not None and report.blend else None
+    if report.unresolved:
+        result = None
 
     after_text = dumps(result) if result is not None else before_text
     changed = after_text != before_text
@@ -108,8 +113,15 @@ def run(root: Path, *, dry_run: bool = False, conform_only: bool = False) -> dic
                 (bdir / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, bdir / rel)
             write_atomic(target, text)
+        if built is not None:
+            target = root / report.blend["out"]
+            if target.exists():
+                shutil.move(str(target), bdir / report.blend["out"])
+            built.replace(target)
         backup, written = (bdir / PROJECT_FILE).relative_to(root).as_posix(), True
         _fetch_fonts(root, report)
+    if built is not None and built.exists():  # built, but nothing was written
+        built.unlink()
     # The guide a project's agent reads comes from the xds that made the project: bring it up to
     # this version's whenever it differs (new commands, new fields), keeping the old one.
     if result is not None and (report.steps or not agents_md_current(root)):
@@ -121,6 +133,30 @@ def run(root: Path, *, dry_run: bool = False, conform_only: bool = False) -> dic
             "toVersion": SCHEMA_VERSION if result is not None else from_version,
             "dryRun": dry_run, "changed": changed, "written": written, "backup": backup,
             **report.to_json(), "diff": diff}
+
+
+def _build_blend(root: Path, report: Report, dry_run: bool) -> Path | None:
+    """Have Blender build the scene file a step asked for, beside the project; None on a dry run
+    or a failure (then unresolved)."""
+    from ..project import XdsError
+    from .v4scene import build
+
+    out = report.blend["out"]
+    if dry_run:
+        report.notes.append(f"{out} would be built by Blender, one scene per slide")
+        return None
+    tmp = root / f".{Path(out).stem}-building.blend"
+    try:
+        scenes = build(root, report.blend["doc"], tmp)
+    except XdsError as e:
+        tmp.unlink(missing_ok=True)
+        report.unresolve("blend", f"couldn't build {out}: {e.message}")
+        return None
+    shown = [f"{s['name']} ({', '.join(f'{o} → {sid}' for o, sid in s['screens'].items())})"
+             for s in scenes if s["screens"]]
+    if shown:
+        report.notes.append("device screens in the scenes (the objects' xds_screen): " + "; ".join(shown))
+    return tmp
 
 
 def _with_side_files(root: Path, doc: dict[str, Any]) -> dict[str, Any]:

@@ -3,8 +3,9 @@ person or an agent starts a slide from intent instead of coordinates.
 
 A layout file (`xds/library/layouts/<id>.json`, shipped with xds) holds ordinary 2D nodes that
 carry a `slot` (`headline`, `subhead`, `cta`, …) and a `level` instead of a role, plus optional
-`groups`, a `subject` placement hint for the slide's first 3D object, and an `expression` system
-for the brand. Everything in it is a relation (pins, stacks, aligns, fit, groups) or a number in
+`groups`, a `subject` hint (where the product belongs on the canvas, for whoever frames the
+slide's Blender scene: xds reports it, Blender owns the camera), and an `expression` system for
+the brand. Everything in it is a relation (pins, stacks, aligns, fit, groups) or a number in
 spacing units; the only percentages are widths a relation does not decide. Nodes may carry
 `variants` per orientation, and a group's `variants` are resolved here for the project's format.
 
@@ -12,7 +13,8 @@ spacing units; the only percentages are widths a relation does not decide. Nodes
 level is reported with the exact role to add, or added with `add_roles`), gives the nodes
 project-unique ids, remaps the relations between them, and writes the result onto a slide:
 
-- `new`: a slide after the given one (it shows the project's backdrop);
+- `new`: a slide after the given one (it shows the same Blender scene; `xds scene new` gives it
+  its own);
 - `replace`: the slide's text, image and shape nodes are replaced (its scene stays);
 - `fill`: the slide's text nodes keep their words and take the slot layout of their level;
   slots nobody fills are created with placeholder text; other nodes stay where they are.
@@ -223,8 +225,9 @@ def apply(doc: dict[str, Any], slide_id: str, layout_id: str, *, mode: str = "fi
             n += 1
             new_id = f"s{n}"
         target: dict[str, Any] = {"id": new_id, "name": f"Slide {len(slides) + 1}", "nodes": []}
-        if slide.get("backdrop"):
-            target["backdrop"] = copy.deepcopy(slide["backdrop"])
+        target["scene"] = slide["scene"]
+        if slide.get("blend"):
+            target["blend"] = slide["blend"]
         slides.insert(ref_index + 1, target)
         report["slide"] = new_id
     elif mode == "replace":
@@ -340,14 +343,12 @@ def apply(doc: dict[str, Any], slide_id: str, layout_id: str, *, mode: str = "fi
         variants = subject.get("variants") or {}
         if orient in variants and variants[orient].get("place"):
             place = _merge(place or {}, variants[orient]["place"])
-        render = next((nd for nd in target.get("nodes", []) if nd.get("layer") == "render"), None)
-        if render is not None and place:
-            render.setdefault("data", {})["place"] = place
-            report["subject"] = {"node": render["id"], "place": place}
-        elif place:
-            report["notes"].append(f"The layout places a product at {place}; add a model to this slide "
-                                   f"(`xds model add . --library iphone-17-pro --slide {report['slide']}`) "
-                                   "and apply the layout again, or set data.place by hand.")
+        if place:
+            report["subject"] = {"scene": target["scene"], "place": place}
+            report["notes"].append(
+                f"The layout wants the product centered at {place.get('x', 50)} % across, {place.get('y', 55)} % "
+                f"down, {place.get('height', 40)} % of the canvas tall: frame scene '{target['scene']}' that "
+                "way in Blender (`xds scene open . --slide " + str(report["slide"]) + "`).")
 
     # --- the expression system -------------------------------------------------------------------
     if layout.get("expression") and not doc.get("brand", {}).get("expression"):
@@ -396,7 +397,7 @@ def report_text(r: dict[str, Any]) -> str:
     for name, role in (r.get("addedRoles") or {}).items():
         lines.append(f"  role       {name}: {json.dumps(role)}")
     if r.get("subject"):
-        lines.append(f"  subject    {r['subject']['node']} place {json.dumps(r['subject']['place'])}")
+        lines.append(f"  subject    scene {r['subject']['scene']}: frame the product at {json.dumps(r['subject']['place'])}")
     if r.get("expression"):
         lines.append(f"  expression {json.dumps(r['expression'])}")
     for note in r.get("notes", []):

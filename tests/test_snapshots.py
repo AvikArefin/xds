@@ -47,16 +47,23 @@ def test_take_list_restore_delete(blank):
     screen.write_text("<html>one</html>")
     rec = snapshots.take(blank, label="First cut")
     assert rec["id"].endswith("-first-cut") and rec["label"] == "First cut" and rec["reason"] == "manual"
-    assert rec["summary"] == {"name": "Test", "schemaVersion": 4, "format": doc["format"], "slides": 1, "nodes": 4}
+    assert rec["summary"] == {"name": "Test", "schemaVersion": 5, "format": doc["format"], "slides": 1, "nodes": 4}
     assert (blank / ".snapshots" / rec["id"] / "project.json").is_file()
     assert (blank / ".snapshots" / rec["id"] / "screens" / "home" / "index.html").is_file()
     assert proj.source_hash(blank) == proj.source_hash(blank)   # .snapshots is not a source dir
 
+    blobs = list((blank / ".snapshots" / "blobs").glob("*.blend"))      # the scene file, kept once
+    assert len(blobs) == 1 and blobs[0].read_bytes() == (blank / "scene.blend").read_bytes()
+    scene_v1 = (blank / "scene.blend").read_bytes()
+
     edit(blank, lambda d: d.update(name="Renamed"))
     screen.write_text("<html>two</html>")
+    (blank / "scene.blend").write_bytes(b"saved in Blender since")
     r = snapshots.restore(blank, rec["id"])
     assert json.loads((blank / "project.json").read_text())["name"] == "Test"
     assert screen.read_text() == "<html>one</html>"
+    assert (blank / "scene.blend").read_bytes() == scene_v1
+    assert len(list((blank / ".snapshots" / "blobs").glob("*.blend"))) == 2  # the safety copy's version too
     assert r["safety"]["reason"] == f"before restore of {rec['id']}" and r["files"] >= 2
     listed = snapshots.list_snapshots(blank)
     assert [x["id"] for x in listed] == [r["safety"]["id"], rec["id"]]   # newest first

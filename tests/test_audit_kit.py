@@ -32,14 +32,13 @@ class Case:
         self.background = background
         self.bg = np.zeros((height, width, 3), dtype=np.uint8)
         self.bg[:] = rgb(background)
-        # the 2D layers' alpha (the scene has no mask: it is opaque, the backdrop and the 3D)
+        # the 2D layers' alpha (the scene has no mask: it is Blender's picture, opaque)
         self.masks = {layer: np.zeros((height, width), dtype=np.uint8) for layer in ("image", "type")}
         self.text_draws: list[tuple[list[tuple[int, int, int, int]], str]] = []
         self.nodes: list[dict[str, Any]] = []
         self.measured: list[dict[str, Any]] = []
         self.project_screens: list[dict[str, Any]] = []
         self.expression: dict[str, Any] | None = None   # brand.expression
-        self.lighting: dict[str, Any] | None = None     # the slide's lighting override
 
     # --- content ----------------------------------------------------------------------------
     def _box(self, x: float, y: float, w: float, h: float) -> dict[str, float]:
@@ -110,36 +109,25 @@ class Case:
         self.nodes.append(node)
         self.measured.append({"id": id, "layer": "image", "box": {"x": x, "y": y, "w": w, "h": h}})
 
-    def product(self, x: int, y: int, w: int, h: int, *, color: str | np.ndarray = "#808080",
-                camera: dict[str, Any] | None = None, box: tuple[float, float, float, float] | None = None) -> None:
-        """A rectangular product in the scene: its pixels in the scene, its render node measured
-        where the scene renderer says it landed."""
+    def product(self, x: int, y: int, w: int, h: int, *, color: str | np.ndarray = "#808080") -> None:
+        """A rectangular product in the scene: pixels in Blender's picture, nothing in the file."""
         x0, y0, x1, y1 = max(0, x), max(0, y), min(self.w, x + w), min(self.h, y + h)
         self.bg[y0:y1, x0:x1] = rgb(color) if isinstance(color, str) else color
-        self.nodes.append({"id": "bottle", "name": "Bottle", "layer": "render", "data": {"object": "bottle"}})
-        bx, by, bw, bh = box or (x, y, w, h)
-        self.measured.append({"id": "bottle", "layer": "render", "box": {"x": bx, "y": by, "w": bw, "h": bh}})
-        self.camera = camera
 
     # --- output -----------------------------------------------------------------------------
     def project(self, *, rules: dict[str, Any] | None = None,
                 slide_exceptions: list[dict[str, str]] | None = None) -> Project:
-        slide: dict[str, Any] = {"id": "s1", "name": "One", "nodes": self.nodes}
+        slide: dict[str, Any] = {"id": "s1", "name": "One", "scene": "s1", "nodes": self.nodes}
         if slide_exceptions:
             slide["exceptions"] = slide_exceptions
-        if getattr(self, "camera", None):
-            slide["camera"] = self.camera
-        if self.lighting:
-            slide["lighting"] = self.lighting
         doc: dict[str, Any] = {
             "id": "test", "name": "Test",
             "format": {"preset": self.preset, "width": self.w, "height": self.h},
             "brand": {"colors": [{"name": "ink", "hex": "#111111"}, {"name": "paper", "hex": "#ffffff"},
                                  {"name": "night", "hex": "#101820"}],
                       "typography": {lv: {"level": lv, "font": "Inter"} for lv in LEVEL_ROLES}},
-            "objects": [{"id": "bottle", "name": "Bottle", "kind": "box"}],
             "screens": self.project_screens,
-            "backdrop": {"kind": "solid", "color": self.background},
+            "blend": "scene.blend",
             "slides": [slide],
         }
         if rules:

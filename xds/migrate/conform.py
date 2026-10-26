@@ -10,8 +10,8 @@ It walks the document alongside the Pydantic models (`models.Project`) and:
 - then validates the result; anything still wrong (a missing required field without a default,
   a value of the wrong type) is **unresolved** with its JSON path.
 
-Discriminated unions (nodes by `layer`, cameras by `mode`) are followed by their tag; a missing
-tag is filled when exactly one member declares a default for it (e.g. `mode: "frame"`).
+Discriminated unions (nodes by `layer`) are followed by their tag; a missing tag is filled when
+exactly one member declares a default for it.
 Lists, dicts, `Optional` and nested models are walked recursively; scalars are left to the final
 validation.
 """
@@ -42,6 +42,8 @@ class Report:
     files: dict[str, str] = field(default_factory=dict)  # side files a step rewrites (path → text)
     fonts: list[str] = field(default_factory=list)  # font families to fetch after writing
     retire: list[str] = field(default_factory=list)  # side files to move into the backup
+    # a .blend a step has Blender build before anything is written: {"out": path, "doc": v4 doc}
+    blend: dict[str, Any] | None = None
 
     def unresolve(self, path: str, message: str) -> None:
         self.unresolved.append({"rule": "MIGRATION_UNRESOLVED", "path": path, "message": message})
@@ -49,7 +51,8 @@ class Report:
     def to_json(self) -> dict[str, Any]:
         return {"steps": self.steps, "renamed": self.renamed, "defaulted": self.defaulted,
                 "dropped": self.dropped, "unresolved": self.unresolved, "notes": self.notes,
-                "files": sorted(self.files), "fonts": self.fonts, "retired": self.retire}
+                "files": sorted(self.files), "fonts": self.fonts, "retired": self.retire,
+                "blend": self.blend["out"] if self.blend else None}
 
 
 def _join(path: str, key: str | int) -> str:

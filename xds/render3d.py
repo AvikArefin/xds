@@ -1,8 +1,9 @@
-"""Blender processes that render scenes (architecture §4). The browser never draws 3D.
+"""Blender processes that render scenes (scene.md §2). The browser never draws 3D.
 
-`find_blender` locates the binary; `Worker` is one long-lived `blender -b` running
-`xds/blender/worker.py`, talking JSON lines; `SceneRenderer` keeps one worker per quality
-(EEVEE previews and Cycles finals render side by side) and the scene cache:
+`find_blender` locates the binary; `run_blender` runs a script in a one-off Blender; `Worker` is
+one long-lived `blender -b` running `xds/blender/worker.py`, talking JSON lines;
+`SceneRenderer` keeps one worker per quality (EEVEE previews and finals render side by side),
+asks what a .blend holds (`describe`) and keeps the scene cache:
 
 - a request whose key is already in `cache/scene/` is answered from it, without Blender;
 - requests on one `channel` (the editor's slide) are latest-wins: a request that is still
@@ -62,6 +63,34 @@ def find_blender() -> Path:
                    "--cask blender`), or set XDS_BLENDER to its executable.", status=500)
 
 
+def run_blender(script: Path, args: list[str], *, file: Path | None = None,
+                timeout: float = RENDER_TIMEOUT) -> list[dict[str, Any]]:
+    """Run `script` in a one-off `blender -b` (on `file`, if given) and return the `@@xds` lines
+    it printed. A crash, a timeout or a `{"ok": false}` line raises BLENDER_FAILED."""
+    cmd = [str(find_blender()), "-b", *([str(file)] if file else []), "--factory-startup", "--python-exit-code", "1",
+           "--python", str(script), "--", *args]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise XdsError("RENDER_TIMEOUT", f"Blender took longer than {timeout:.0f}s ({script.name})",
+                       status=500) from e
+    out = []
+    for line in proc.stdout.splitlines():
+        if line.startswith(PREFIX):
+            try:
+                out.append(json.loads(line[len(PREFIX):]))
+            except ValueError:
+                pass
+    failed = next((m for m in out if m.get("ok") is False), None)
+    if proc.returncode != 0 or failed is not None:
+        tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-30:])
+        error = failed.get("error") if failed else f"exit code {proc.returncode}"
+        raise XdsError("BLENDER_FAILED", f"Blender failed running {script.name}: {error}", status=500,
+                       details={"log": tail, "trace": (failed or {}).get("trace")})
+    return out
+
+
 class Superseded(Exception):
     """A newer request on the same channel replaced this one."""
 
@@ -79,21 +108,21 @@ class Worker:
         self.replies: dict[Any, dict[str, Any]] = {}
         self.progress: dict[Any, Progress] = {}
         self.cond = threading.Condition()
-        self.info: dict[str, Any] | None = None
+        self.hello: dict[str, Any] | None = None
         self.next_id = 0
         self.killed = False
         threading.Thread(target=self._read, daemon=True).start()
         with self.cond:
-            if not self.cond.wait_for(lambda: self.info is not None or not self.alive, timeout=START_TIMEOUT):
+            if not self.cond.wait_for(lambda: self.hello is not None or not self.alive, timeout=START_TIMEOUT):
                 self.kill()
-        if self.info is None:
+        if self.hello is None:
             raise XdsError("BLENDER_FAILED", "Blender did not start the scene renderer:\n"
                            + "\n".join(self.log), status=500)
-        version = tuple(int(x) for x in str(self.info.get("blender", "0.0")).split()[0].split(".")[:2])
+        version = tuple(int(x) for x in str(self.hello.get("blender", "0.0")).split()[0].split(".")[:2])
         if version < MIN_VERSION:
             self.kill()
             raise XdsError("BLENDER_TOO_OLD", f"XDS needs Blender {MIN_VERSION[0]}.{MIN_VERSION[1]} or newer; "
-                           f"found {self.info.get('blender')}", status=500)
+                           f"found {self.hello.get('blender')}", status=500)
 
     @property
     def alive(self) -> bool:
@@ -111,7 +140,7 @@ class Worker:
                 continue
             with self.cond:
                 if msg.get("ready"):
-                    self.info = msg
+                    self.hello = msg
                 elif "progress" in msg:
                     callback = self.progress.get(msg.get("id"))
                     if callback is not None:
@@ -125,14 +154,23 @@ class Worker:
         with self.cond:
             self.cond.notify_all()
 
+    def info(self, blend: Path) -> dict[str, Any]:
+        """What a .blend holds: its scenes (camera, engine, screens) and linked libraries."""
+        return self.call({"cmd": "info", "file": str(blend)})["info"]
+
     def render(self, spec: dict[str, Any], quality: dict[str, Any], out: Path,
                progress: Progress | None = None) -> dict[str, Any]:
+        cmd = {"cmd": "render", "file": spec["file"], "scene": spec["scene"], "width": spec["width"],
+               "height": spec["height"], "screens": spec["screens"], "quality": quality, "out": str(out)}
+        return self.call(cmd, progress)["meta"]
+
+    def call(self, cmd: dict[str, Any], progress: Progress | None = None) -> dict[str, Any]:
         with self.cond:
             self.next_id += 1
             cid = self.next_id
             if progress:
                 self.progress[cid] = progress
-        cmd = {"id": cid, "spec": spec, "quality": quality, "out": str(out)}
+        cmd = {"id": cid, **cmd}
         try:
             assert self.proc.stdin is not None
             self.proc.stdin.write(json.dumps(cmd) + "\n")
@@ -156,7 +194,7 @@ class Worker:
         if not reply.get("ok"):
             raise XdsError("SCENE_RENDER_FAILED", f"Blender could not render the scene: {reply.get('error')}",
                            status=500, details={"trace": reply.get("trace")})
-        return reply["meta"]
+        return reply
 
     def kill(self) -> None:
         self.killed = True
@@ -181,7 +219,7 @@ class Worker:
 @dataclass
 class SceneResult:
     key: str
-    png: Path | None  # None: a flat backdrop, nothing to draw but its color
+    png: Path
     meta: dict[str, Any]
     cached: bool
 
@@ -226,12 +264,32 @@ class SceneRenderer:
         self.spawning[quality] = t
         t.start()
 
+    def describe(self, root: Path, blend: Path) -> dict[str, Any]:
+        """What `blend` holds (scene.describe), asking the preview worker on a cache miss."""
+        def ask(path: Path) -> dict[str, Any]:
+            from . import library
+
+            library.ensure_blends()  # a fresh xds has not built its library files yet
+            with self.locks["preview"]:
+                return self._worker("preview").info(path)
+
+        return scenes.describe(root, blend, ask)
+
+    def prepare(self, root: Path, project: Any, slide: Any) -> dict[str, Any]:
+        """A slide's render spec: its scene's file and name, the size, the screen pages."""
+        from . import screens
+
+        blend = scenes.blend_path(root, project, slide)
+        info = self.describe(root, blend)
+        scenes.scene_info(info, slide.scene, blend)
+        pngs = screens.ensure(root, project, [s for s in scenes.screens_used(info, slide.scene)
+                                              if project.screen(s) is not None])
+        return scenes.slide_spec(root, project, slide, info, blend, pngs)
+
     def render(self, root: Path, spec: dict[str, Any], quality: str, q: dict[str, Any], *,
                channel: str | None = None, progress: Progress | None = None) -> SceneResult | None:
         """The scene's PNG and meta, from the cache or Blender. None: superseded on `channel`."""
         key = scenes.scene_key(spec, q)
-        if not scenes.needs_render(spec):
-            return SceneResult(key, None, scenes.flat_meta(spec), True)
         meta = scenes.cached(root, key)
         if meta is not None:
             return SceneResult(key, scenes.scene_files(root, key)[0], meta, True)
@@ -282,17 +340,13 @@ def render_slides(root: Path, project: Any, slide_ids: list[str], *,
                   progress: Callable[[str], None] = lambda s: None,
                   renderer: SceneRenderer | None = None) -> dict[str, SceneResult]:
     """The final scene of each slide (screens rendered first), for render, audit and export."""
-    from . import screens
-
     own = renderer is None
     renderer = renderer or SceneRenderer()
     out: dict[str, SceneResult] = {}
     try:
         for i, sid in enumerate(slide_ids, 1):
-            slide = project.slide(sid)
-            pngs = screens.ensure(root, project, scenes.screens_used(project, slide))
-            spec = scenes.slide_spec(root, project, slide, pngs)
-            q = scenes.quality("final", project, spec)
+            spec = renderer.prepare(root, project, project.slide(sid))
+            q = scenes.quality("final", spec)
             t0 = time.monotonic()
             last = [0.0]
 
@@ -303,8 +357,7 @@ def render_slides(root: Path, project: Any, slide_ids: list[str], *,
 
             res = renderer.render(root, spec, "final", q, progress=report)
             assert res is not None
-            what = "flat backdrop" if res.png is None else "cached" if res.cached else \
-                f"rendered in {time.monotonic() - t0:.1f}s"
+            what = "cached" if res.cached else f"rendered in {time.monotonic() - t0:.1f}s"
             progress(f"scene {i}/{len(slide_ids)}: {sid} {what}")
             out[sid] = res
     finally:

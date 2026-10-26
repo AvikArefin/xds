@@ -1,12 +1,12 @@
-"""The built-in model library: listing, `xds:` paths, add by reference, vendoring."""
+"""The built-in library: models (their conventions, linking one into a scene), logos, `xds:` paths."""
 
 import pytest
 
-from xds import library, models3d, screens
+from xds import library, models3d, scenefile, screens
 from xds import project as proj
 from xds.project import XdsError
 
-from .conftest import edit
+from .conftest import edit, has_blender
 
 IDS = {"iphone-17-pro", "macbook-pro-14"}
 
@@ -15,7 +15,7 @@ def test_models_follow_the_conventions():
     items = {m["id"]: m for m in library.models()}
     assert set(items) >= IDS
     for m in items.values():
-        info = models3d.inspect_glb(library.resolve(m["path"]))
+        info = models3d.inspect_glb(library.DIR / "models" / m["id"] / "model.glb")
         assert info["ok"] and info["warnings"] == [], (m["id"], info["warnings"])
         found = {s["name"]: s for s in info["screens"]}
         for mesh, spec in m["screens"].items():
@@ -25,7 +25,7 @@ def test_models_follow_the_conventions():
             assert found[mesh]["uv"]
         parts = {p["name"] for p in info["parts"]}
         assert set(m["parts"]) <= parts
-    lid = next(p for p in models3d.inspect_glb(library.resolve(items["macbook-pro-14"]["path"]))["parts"]
+    lid = next(p for p in models3d.inspect_glb(library.DIR / "models" / "macbook-pro-14" / "model.glb")["parts"]
                if p["name"] == "Lid")
     assert lid["limits"] == {"rotateX": [-25.0, 110.0]}
 
@@ -38,46 +38,42 @@ def test_resolve_stays_inside(bad):
     assert e.value.code == "PATH_ESCAPE"
 
 
-def test_add_by_reference_with_screen(blank):
+@pytest.mark.skipif(not has_blender(), reason="needs Blender")
+def test_a_library_model_is_linked_into_a_scene_with_its_screen(blank):
     screens.add(blank, "home", device="iphone-17-pro")
-    r = models3d.add_library(blank, "iphone-17-pro", slide="s1", screen="home")
-    assert r["asset"] == "xds:models/iphone-17-pro/model.glb"
-    assert not (blank / "assets" / "models").exists()  # nothing copied
-    loaded = proj.load(blank)
-    assert loaded.findings == []
-    node = next(n for n in loaded.project.slides[0].nodes if n.id == r["node"])
-    assert node.data.screens == {"Screen": "home"}
+    p = proj.load(blank).require()
+    before = (blank / "scene.blend").stat().st_size
+    r = scenefile.add_model(blank, p, "s1", name="Phone", library_id="iphone-17-pro", screen="home")
+    assert r["object"] == "Phone" and r["screens"] == ["Screen"] and r["library"] == "iphone-17-pro"
+    # linked, not copied: the model is megabytes, the file grows by its links
+    assert (blank / "scene.blend").stat().st_size - before < 1_000_000
+    assert not (blank / "assets" / "models").exists()
+    from xds.render3d import SceneRenderer
+
+    renderer = SceneRenderer()
+    try:
+        (files,) = scenefile.list_scenes(blank, p, renderer)
+    finally:
+        renderer.close()
+    assert files["scenes"][0]["screens"] == {"Screen": "home"}
+    assert [str(library.blend("iphone-17-pro"))] == files["libraries"]
 
 
-def test_add_errors(blank):
+def test_add_model_errors(blank):
+    p = proj.load(blank).require()
     with pytest.raises(XdsError) as e:
-        models3d.add_library(blank, "toaster")
+        scenefile.add_model(blank, p, "s1", name="x", library_id="toaster")
     assert e.value.code == "UNKNOWN_LIBRARY_MODEL"
     with pytest.raises(XdsError) as e:
-        models3d.add_library(blank, "iphone-17-pro", slide="s1", screen="nope")
+        scenefile.add_model(blank, p, "s1", name="x", library_id="iphone-17-pro", screen="nope")
     assert e.value.code == "UNKNOWN_SCREEN"
-    models3d.add_library(blank, "iphone-17-pro")
-    with pytest.raises(XdsError) as e:
-        models3d.add_library(blank, "iphone-17-pro")
-    assert e.value.code == "MODEL_EXISTS"
 
 
 def test_check_reports_unknown_library_file(blank):
-    models3d.add_library(blank, "macbook-pro-14")
-    edit(blank, lambda d: d["assets"][0].update(path="xds:models/macbook-pro-14/missing.glb"))
+    library.add_logo(blank, "cortextech/full-logomark")
+    edit(blank, lambda d: d["assets"][0].update(path="xds:brands/cortextech/missing.svg"))
     found = [(f.rule, f.message) for f in proj.load(blank).findings]
-    assert len(found) == 1 and found[0][0] == "MISSING_FILE" and "xds model library" in found[0][1]
-
-
-def test_vendor_copies_into_the_project(blank):
-    models3d.add_library(blank, "macbook-pro-14", slide="s1")
-    r = models3d.vendor(blank, "macbook-pro-14")
-    assert r["path"] == "assets/models/macbook-pro-14.glb"
-    assert (blank / r["path"]).read_bytes() == library.resolve(r["from"]).read_bytes()
-    assert proj.load(blank).findings == []
-    with pytest.raises(XdsError) as e:
-        models3d.vendor(blank, "macbook-pro-14")
-    assert e.value.code == "NOT_LIBRARY"
+    assert len(found) == 1 and found[0][0] == "MISSING_FILE" and "ships with xds" in found[0][1]
 
 
 def test_screen_aspect_counts_the_lean():

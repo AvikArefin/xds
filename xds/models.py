@@ -27,9 +27,9 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
-# The composition stack, back to front: the rendered scene (backdrop and 3D), then 2D images and
+# The composition stack, back to front: the slide's Blender scene (rendered), then 2D images and
 # ornaments, then type. The order is fixed: the scene is opaque, so nothing can sit behind it.
 Layer = Literal["render", "image", "type"]
 LAYERS: tuple[Layer, ...] = ("render", "image", "type")
@@ -76,7 +76,6 @@ HEX_PATTERN = r"^#[0-9a-fA-F]{6}$"
 HEX_RE = re.compile(HEX_PATTERN)
 Hex = Annotated[str, Field(pattern=HEX_PATTERN)]
 Id = Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
-Vec3 = tuple[float, float, float]
 Timestamp = Annotated[
     datetime,
     PlainSerializer(
@@ -186,7 +185,7 @@ class FontFile(Model):
 class Asset(Model):
     id: Id
     path: str = Field(min_length=1)
-    kind: Literal["image", "svg", "model"]
+    kind: Literal["image", "svg"]
 
 
 class SafeArea(Model):
@@ -205,142 +204,13 @@ class Screen(Model):
     height: float = Field(gt=0)
     scale: float | None = Field(default=None, gt=0, le=4)
     safe_area: SafeArea | None = None
-    # A landscape page on a portrait screen mesh: the device is turned so its top is on the
-    # left (`landscape-left`, pose rotation z = +90) or on the right (`landscape-right`, z = −90).
+    # A landscape page on a portrait screen mesh: the device is turned (in its Blender scene) so
+    # its top is on the left (`landscape-left`) or on the right (`landscape-right`).
     orientation: Literal["portrait", "landscape-left", "landscape-right"] | None = None
 
     @property
     def landscape(self) -> bool:
         return self.orientation in ("landscape-left", "landscape-right")
-
-
-class Material(Model):
-    id: Id
-    name: str
-    color: Hex
-    metalness: float = Field(default=0, ge=0, le=1)
-    roughness: float = Field(default=0.5, ge=0, le=1)
-
-
-class Pose(Model):
-    """Meters, Euler degrees (XYZ), non-zero scale. Y is up, the floor is y = 0."""
-
-    position: Vec3 = (0, 0, 0)
-    rotation: Vec3 = (0, 0, 0)
-    scale: Vec3 = (1, 1, 1)
-
-    @field_validator("scale")
-    @classmethod
-    def _nonzero_scale(cls, scale: Vec3) -> Vec3:
-        if any(v == 0 for v in scale):
-            raise ValueError("scale components must be non-zero")
-        return scale
-
-
-class SceneObject(Model):
-    id: Id
-    name: str
-    kind: Literal["model", "box", "sphere", "cylinder", "torus", "plane"]
-    asset: str | None = None
-    params: dict[str, float] | None = None
-    material: str | None = None
-    pose: Pose = Field(default_factory=Pose)
-
-    @model_validator(mode="after")
-    def _model_needs_asset(self) -> SceneObject:
-        if self.kind == "model" and not self.asset:
-            raise ValueError("a 'model' object needs an asset")
-        if self.kind != "model" and self.asset:
-            raise ValueError("only 'model' objects take an asset; primitives use params")
-        if self.kind == "model" and self.material:
-            raise ValueError("a model brings its own materials; 'material' is for primitives")
-        return self
-
-
-Look = Literal["softbox", "contrast", "rim", "bright"]
-
-
-class Lighting(Model):
-    """The complete description of a slide's light (see lighting-and-backdrops.md). Shadows are
-    real: the scene renderer casts them from the look's softboxes."""
-
-    look: Look = "softbox"
-    angle: float = Field(default=35, ge=0, le=360)
-    elevation: float = Field(default=30, ge=0, le=80)
-    brightness: float = Field(default=0, ge=-1, le=1)
-    tint: str | None = None
-
-
-class LightingOverride(Model):
-    """`Slide.lighting`: overrides `project.lighting` field by field."""
-
-    look: Look | None = None
-    angle: float | None = Field(default=None, ge=0, le=360)
-    elevation: float | None = Field(default=None, ge=0, le=80)
-    brightness: float | None = Field(default=None, ge=-1, le=1)
-    tint: str | None = None
-
-
-BackdropKind = Literal["solid", "sweep"]
-
-
-class Backdrop(Model):
-    """What the scene stands in front of (lighting-and-backdrops §4). The renderer draws it with
-    the 3D: there is no separate background layer.
-
-    - `solid`: a flat color, exact to the hex, with the products' shadows falling on it
-      (`shadow`, default on);
-    - `sweep`: a seamless studio paper roll (a cyclorama) in `color`, curving up from a floor in
-      `floor` (default: `color`), lit by the slide's light, so it shades and catches real shadows.
-
-    Colors are brand tokens or `#rrggbb`.
-    """
-
-    kind: BackdropKind = "solid"
-    color: str = Field(min_length=1)
-    floor: str | None = Field(default=None, min_length=1)
-    shadow: bool | None = None
-
-
-class BackdropOverride(Model):
-    """`Slide.backdrop`: overrides `project.backdrop` field by field."""
-
-    kind: BackdropKind | None = None
-    color: str | None = Field(default=None, min_length=1)
-    floor: str | None = Field(default=None, min_length=1)
-    shadow: bool | None = None
-
-
-class RenderSettings(Model):
-    """How hard the final scene render works (Cycles): samples per pixel and denoising. Previews
-    while you edit always use the fast engine."""
-
-    samples: int = Field(default=128, ge=1, le=4096)
-    denoise: bool = True
-
-
-class FrameCamera(Model):
-    """Place the subject by canvas percentage; the camera follows."""
-
-    mode: Literal["frame"] = "frame"
-    x: float = 50
-    y: float = 55
-    height: float = Field(default=55, gt=0, le=200)
-    yaw: float | None = None
-    pitch: float | None = Field(default=None, ge=-89, le=89)
-    fov: float | None = Field(default=None, gt=1, lt=120)
-
-
-class FreeCamera(Model):
-    mode: Literal["free"]
-    position: Vec3
-    target: Vec3
-    fov: float = Field(gt=1, lt=120)
-
-
-Camera = Annotated[Union[FrameCamera, FreeCamera], Field(discriminator="mode")]
-
-FRAME_DEFAULTS = {"x": 50.0, "y": 55.0, "height": 55.0, "yaw": 25.0, "pitch": 12.0, "fov": 30.0}
 
 
 class Box(Model):
@@ -562,38 +432,6 @@ class TypeData(Model):
     fit_width: bool | None = None   # size the text so its longest line fills the box width (display type)
 
 
-class PartPose(Model):
-    """Relative to the part's rest pose: degrees about its own pivot, meters in parent space."""
-
-    rotate: Vec3 | None = None
-    move: Vec3 | None = None
-    hidden: bool | None = None
-
-
-class AnimationFrame(Model):
-    clip: str = Field(min_length=1)
-    time: float = Field(ge=0)
-
-
-class Place(Model):
-    """Put this object on the canvas by percentage, like a frame camera does for the whole subject:
-    its center at (x, y) % and its height `height` % of the canvas height. The object is moved
-    and scaled to land there; the camera's yaw, pitch and fov still set the view."""
-
-    x: float = 50
-    y: float = 55
-    height: float = Field(default=40, gt=0, le=200)
-
-
-class RenderData(Model):
-    object: str = Field(min_length=1)
-    pose: Pose | None = None
-    place: Place | None = None
-    parts: dict[str, PartPose] | None = None
-    animation: AnimationFrame | None = None
-    screens: dict[str, str] | None = None
-
-
 class _NodeBase(Model):
     id: Id
     name: str = ""
@@ -618,14 +456,7 @@ class TypeNode(_NodeBase):
     data: TypeData
 
 
-class RenderNode(_NodeBase):
-    """No 2D box: the 3D layer covers the slide; position comes from pose and camera."""
-
-    layer: Literal["render"]
-    data: RenderData
-
-
-Node = Annotated[Union[ImageNode, TypeNode, RenderNode], Field(discriminator="layer")]
+Node = Annotated[Union[ImageNode, TypeNode], Field(discriminator="layer")]
 NodeAdapter = TypeAdapter(Node)
 
 
@@ -645,9 +476,11 @@ def apply_variant(node: Any, orientation: Orientation) -> Any:
 class Slide(Model):
     id: Id
     name: str = ""
-    lighting: LightingOverride | None = None
-    backdrop: BackdropOverride | None = None
-    camera: Camera | None = None
+    # The slide's 3D scene: a scene (by name) in the project's .blend, or in `blend` when the slide
+    # has a file of its own. Blender owns everything in it (scene.md); xds renders it at the
+    # format's size and draws the slide's images and type over it.
+    scene: str = Field(min_length=1)
+    blend: str | None = Field(default=None, min_length=1)
     nodes: list[Node] = Field(default_factory=list)
     exceptions: list[Exception_] | None = None
     groups: dict[str, Group] | None = None
@@ -671,7 +504,7 @@ class Master(Model):
 
 
 class Project(Model):
-    schema_version: Literal[4] = SCHEMA_VERSION
+    schema_version: Literal[5] = SCHEMA_VERSION
     id: Annotated[str, Field(min_length=1, pattern=r"^[a-z0-9-]+$")]
     name: str = Field(min_length=1)
     description: str = ""
@@ -682,11 +515,8 @@ class Project(Model):
     fonts: list[FontFile] = Field(default_factory=list)
     assets: list[Asset] = Field(default_factory=list)
     screens: list[Screen] = Field(default_factory=list)
-    materials: list[Material] = Field(default_factory=list)
-    objects: list[SceneObject] = Field(default_factory=list)
-    backdrop: Backdrop
-    lighting: Lighting | None = None
-    render: RenderSettings | None = None
+    # The .blend holding the slides' scenes (project-relative), unless a slide names its own.
+    blend: str | None = Field(default=None, min_length=1)
     rules: RuleOverrides | None = None
     master: Master | None = None
     slides: list[Slide] = Field(min_length=1)
@@ -701,8 +531,6 @@ class Project(Model):
             "node": [n.id for s in self.slides for n in s.nodes]
                     + [n.id for n in (self.master.nodes if self.master else [])],
             "asset": [a.id for a in self.assets],
-            "object": [o.id for o in self.objects],
-            "material": [m.id for m in self.materials],
             "screen": [s.id for s in self.screens],
         }
         for kind, ids in checks.items():
@@ -740,23 +568,12 @@ class Project(Model):
     def asset(self, asset_id: str) -> Asset | None:
         return next((a for a in self.assets if a.id == asset_id), None)
 
-    def object(self, object_id: str) -> SceneObject | None:
-        return next((o for o in self.objects if o.id == object_id), None)
-
     def screen(self, screen_id: str) -> Screen | None:
         return next((s for s in self.screens if s.id == screen_id), None)
 
-    def slide_lighting(self, slide: Slide) -> Lighting:
-        base = (self.lighting or Lighting()).model_dump()
-        if slide.lighting:
-            base.update(slide.lighting.model_dump(exclude_none=True))
-        return Lighting.model_validate(base)
-
-    def slide_backdrop(self, slide: Slide) -> Backdrop:
-        base = self.backdrop.model_dump()
-        if slide.backdrop:
-            base.update(slide.backdrop.model_dump(exclude_none=True))
-        return Backdrop.model_validate(base)
+    def slide_blend(self, slide: Slide) -> str | None:
+        """The .blend a slide's scene is in (project-relative)."""
+        return slide.blend or self.blend
 
     def color_hex(self, value: str | None) -> str | None:
         """A brand token's hex, or a `#rrggbb` value itself; None for anything else."""
@@ -832,33 +649,18 @@ class SlideMeasure(Model):
     slide_png: str | None = None
 
 
-class SceneCamera(Model):
-    """The camera a scene was rendered with, in xds space (Y up): a look-at camera plus the
-    projection shift as a fraction of the view (x right, y down)."""
-
-    position: Vec3
-    target: Vec3
-    fov: float
-    offset: tuple[float, float]
-
-
-class SceneOutline(Model):
-    rect: Rect  # canvas px
-    hull: list[tuple[float, float]]  # convex hull of the projected vertices, canvas px
-
-
 class SceneMeta(Model):
-    """What the scene renderer reports next to the PNG it wrote (`cache/scene/<key>.json`): where
-    each render node landed, so the editor can pick and outline objects without a 3D engine."""
+    """What the scene renderer reports next to the PNG it wrote (`cache/scene/<key>.json`)."""
 
     width: int
     height: int
-    engine: Literal["eevee", "cycles", "none"]  # none: a flat backdrop, nothing rendered
+    scene: str  # the Blender scene rendered
+    engine: str  # "eevee" for a preview; a final uses the scene's own engine ("cycles", …)
     scale: float
     seconds: float
-    camera: SceneCamera | None = None
-    nodes: dict[str, SceneOutline | None]
-    floor: float | None = None  # canvas y of the floor line under the subject
+    transparent: bool = False  # the scene renders with a transparent film
+    screens: dict[str, str] = Field(default_factory=dict)  # Blender object → the xds screen it shows
+    warnings: list[str] = Field(default_factory=list)
 
 
 Severity = Literal["error", "warn", "info"]

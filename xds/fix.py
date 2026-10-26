@@ -1,8 +1,8 @@
 """`xds fix`: apply the audit's structured fixes to project.json (design-rules §6.1).
 
 Every finding that names a concrete field value carries it as `edits` next to its `fix` text:
-a dotted path on a node (`box.y`, `data.size`, `layout.stack.gap`), on the slide (`camera.height`,
-`lighting.brightness`) or on the project (`screens.0.scale`). This module applies them in report
+a dotted path on a node (`box.y`, `data.size`, `layout.stack.gap`) or on the project
+(`screens.0.scale`). This module applies them in report
 order through one validated write, after the big-save snapshot. Findings whose node is gone, or
 whose path can't be reached, are skipped and listed.
 """
