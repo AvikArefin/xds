@@ -1,8 +1,8 @@
 # Dataflow
 
 This page follows the data: where each input comes from, what transforms it, and where it goes.
-There are three inputs: a **person in the editor**, an **agent editing files**, and the **CLI**.
-All three end up at the same source files.
+There are three inputs: a **person in the editor** (or in Blender, on a scene), an **agent
+editing files**, and the **CLI**. All three end up at the same source files.
 
 ---
 
@@ -13,6 +13,7 @@ flowchart TB
   subgraph Inputs
     H["Person in the Studio"]
     A["Agent editing files"]
+    G["Blender (its window, or xds scene …)"]
     C["CLI (xds …)"]
   end
 
@@ -31,7 +32,7 @@ flowchart TB
   end
 
   subgraph Disk["project.xds/"]
-    SRC["project.json · screens/ · assets/ · fonts/"]
+    SRC["project.json · *.blend · screens/ · assets/ · fonts/"]
     SNAP[".snapshots/"]
     SCACHE["cache/scene/&lt;key&gt;"]
     CACHE["cache/&lt;hash&gt;/ · cache/targets/&lt;preset&gt;/"]
@@ -43,6 +44,7 @@ flowchart TB
   DOC -->|"Cmd/Ctrl+S: PUT /api/project"| SAVE --> SRC
   SAVE -.->|"a big save: copy first"| SNAP
   A -->|"edit"| SRC
+  G -->|"save a .blend"| SRC
   SRC --> WATCH -->|"SSE changed"| DOC
   C --> BR & AUD & EXP
   BR --> SCN
@@ -53,10 +55,11 @@ flowchart TB
   EXP --> OUT
 ```
 
-Only `project.save()` (and, on purpose, an agent) writes source; `xds fix`, `xds reflow`,
-`xds layout apply` and `xds restore` go through the same validated write. Everything else writes
-into `cache/` or `export/`. `.snapshots/` holds copies of the source as it was, never
-derived data.
+Only `project.save()` (and, on purpose, an agent) writes `project.json`; `xds fix`, `xds reflow`,
+`xds layout apply` and `xds restore` go through the same validated write. A scene file is written
+by Blender, in its own window or in a one-off run of `xds/blender/tool.py` (`xds scene new`,
+`add-model`, `run --save`), and put back by `xds restore`. Everything else writes into `cache/`
+or `export/`. `.snapshots/` holds copies of the source as it was, never derived data.
 
 ---
 
@@ -77,46 +80,45 @@ No pointer move writes a file. An interaction calls a store action, which:
 validate with Pydantic                    (422 with paths on failure)
   → hash the file on disk; ≠ baseHash?    (409 SAVE_CONFLICT)
   → a big change? (the format, a slide added or removed, more than a quarter of the nodes)
-       → copy project.json and screens/ into .snapshots/<stamp>/ first
+       → copy project.json, screens/ and the scene files into .snapshots/<stamp>/ first
   → set updatedAt; serialize (stable key order, 2-space indent)
   → write project.json.tmp, fsync, os.replace
   → return { hash, fileHash, snapshot? }
 ```
 
-The editor stores the new hash as `baseHash`, and the document is clean again. One file means
-one atomic replace: there is no journal, lock or rollback, because there is nothing half-written
+The editor keeps the new `fileHash` as its next `baseHash`, and the document is clean again. One
+file means one atomic replace: there is no journal, lock or rollback, because there is nothing half-written
 to roll back. What there is instead is the snapshot: `xds restore` (or the editor's Restore tab)
 puts a copy back, after snapshotting the current state, so a restore is itself reversible.
 
-### 1.2 Scene gestures
+### 1.2 The scene
+
+The editor has no 3D controls: Blender owns the scene, and the editor only names it and starts
+Blender on it.
 
 ```mermaid
 sequenceDiagram
   participant U as Person
-  participant O as Overlay3D
   participant S as store
+  participant API as xds API
+  participant G as Blender (window)
   participant L as scene loop
-  participant B as Blender (via POST /api/scene)
-  U->>O: drag an object (or the empty canvas)
-  O->>S: beginGesture(); patch camera / place / pose.rotation / lighting on every move
+  U->>S: Open in Blender
+  S->>API: POST /api/scenes/open { slideId }
+  API->>G: start it on the slide's scene (blender/open.py)
+  U->>G: change the scene, save
+  G-->>API: scene.blend changed on disk (project.watch)
+  API-->>S: SSE changed { hash, fileHash (same), sceneHash (new) }
   S->>L: the scene signature changed
-  L->>B: preview (EEVEE), one in flight, always the newest state
-  B-->>L: picture + where each object landed
-  L->>S: show it (the canvas never blanks)
-  U->>O: release
-  O->>S: endGesture() (one undo step)
-  L->>B: after 450 ms still: final (Cycles)
-  B-->>L: the final picture
+  L->>API: POST /api/scene: preview (EEVEE), then the final
 ```
 
-Only the active slide is written: its render node's `data.place` or `data.pose`, or its `camera`
-or `lighting`. The catalog object's `pose` stays the default for every other slide.
-
-**Camera** gestures write the active slide's `camera`. In `frame` mode, orbit changes `yaw` and
-`pitch`, the wheel changes `height`, and right-drag (or dragging the framed product) changes `x`
-and `y`. **Lighting** gestures (`L` + drag, or the inspector) write the active slide's `lighting`
-fields. A slide without a `lighting` block shows the project default; the first change creates
-the block with just the changed fields. The same holds for `backdrop`.
+Picking another scene for the slide (the Scene panel or the inspector's picker) writes the active
+slide's `scene`, an ordinary edit with one undo step. **New scene for this slide** asks
+`POST /api/scenes/new` to copy the slide's scene in its `.blend` under the slide's id, then writes
+`scene`. **Add model to this scene…** runs `POST /api/models/library` (a library model, linked)
+or `POST /api/models/import` (a file, imported). Those two change a `.blend` on disk, and the file
+change re-renders the slide like a save in Blender (§2).
 
 ### 1.3 Attaching
 
@@ -130,16 +132,20 @@ its box.
 
 ## 2. Input: an agent editing files
 
-An agent edits `project.json`, screens or assets directly, then uses the CLI
-([agent guide](./agent-guide.md)). **The file on disk is the truth.** If the editor is open:
+An agent edits `project.json`, screens or assets directly, or a scene file through Blender
+(`xds scene …`), then uses the CLI ([agent guide](./agent-guide.md)). A person saving in Blender's
+window is the same kind of input. **The file on disk is the truth.** If the editor is open:
 
 ```text
-file changes on disk
+file changes on disk (project.json, a *.blend at the root or under scenes/, screens/, assets/, fonts/)
   → watchfiles (in project.watch) → new source hash
-  → SSE "changed" → editor reloads the document immediately
+  → SSE "changed" { hash, fileHash, sceneHash }
+  → fileHash unchanged (project.json is as the editor has it: a scene file or a screen changed)
+       the document stays; the new sceneHash re-renders the active slide's scene
+  → otherwise the editor reloads the document immediately
        unsaved editor edits are replaced (a notice says so)
        selection is kept for ids that still exist
-       baseHash = the new hash
+       the hashes are the new ones
 ```
 
 There is no prompt, no merge and no comparison. If a save from the editor races with an outside
@@ -151,7 +157,7 @@ change (`409 SAVE_CONFLICT`), the editor reloads the file in the same way.
 
 ```mermaid
 flowchart LR
-  CLI["xds &lt;cmd&gt;"] --> check["check → project.load() + models3d.check_project()"]
+  CLI["xds &lt;cmd&gt;"] --> check["check → project.load(): the gate, scenes from the cached scene info"]
   CLI --> guide["guide → formats.derive(format)"]
   CLI --> render["render → render3d.render_slides() (Blender) + browser.render()"]
   CLI --> measure["measure → browser.measure_text() + text-only rules"]
@@ -163,7 +169,8 @@ flowchart LR
   CLI --> layout["layout apply → layouts.apply(doc, slide, id, mode)"]
   CLI --> snap["snapshot / restore → .snapshots/"]
   CLI --> migrate["migrate → steps + conform"]
-  CLI --> model["model add → models3d.inspect() + normalize() + register"]
+  CLI --> scene["scene list / open / new / add-model / run → scenefile.py (Blender: blender/tool.py)"]
+  CLI --> model["model library / inspect → library.py, models3d.inspect()"]
   CLI --> grid["grid → an image copy with a % grid, in cache/grid/"]
 ```
 
@@ -182,10 +189,11 @@ heights and stacks and runs the audit rules that need only text geometry. Nothin
 ```text
 GET /api/project
   → project.load(): read project.json, Pydantic-validate, compute hash
-  → respond { apiVersion, project, hash, check: { ok, findings }, guide }
+  → respond { apiVersion, project, hash, fileHash, sceneHash, check: { ok, findings }, readOnly, guide }
 editor
   → verify apiVersion
-  → document = project; baseHash = hash; subscribe /api/events
+  → document = project; keep the hashes (fileHash is a save's baseHash); subscribe /api/events
+  → GET /api/scenes: what the scene files hold (scenes, cameras, engines, screen meshes)
   → the scene loop asks for the active slide's scene (a cache hit when it was rendered before)
 ```
 
@@ -205,9 +213,10 @@ sequenceDiagram
   participant P as /render page
   participant D as cache/
   CLI->>R: render_slides(project, slides)
+  R->>B: describe the slide's .blend (cached: cache/scene/info-…)
   R->>R: per slide: screens → cache/screens/; scene spec; scene key
   R->>D: cache/scene/<key>.png exists? reuse
-  R->>B: else render final (Cycles)
+  R->>B: else render final (the scene's own engine)
   B-->>D: cache/scene/<key>.png + .json
   CLI->>PW: render(project, slides)
   PW->>P: open /render?slide=s1 (viewport = format, DPR 1)
@@ -215,16 +224,17 @@ sequenceDiagram
   P-->>PW: window.xds.ready
   PW->>D: screenshot → <hash>/slides/1-s1.png
   PW->>P: window.xds.measure()
-  P-->>PW: SlideMeasure (text lines, boxes, the products' bounds from the scene meta)
+  P-->>PW: SlideMeasure (text lines, boxes)
   PW->>P: window.xds.showLayers([...]) for each pass
   PW->>D: the 2D layers' alpha masks + background-only composite
   PW->>D: measure/s1.json
 ```
 
-A scene renders only when its key changes: the key covers what Blender sees of one slide (its
-backdrop, light, camera, render nodes, the objects and the files they use, by content) and the
-renderer's code, so editing text, images or relations never re-renders a scene, and neither does
-editing another slide. The editor and the CLI share `cache/scene/`: a final the editor rendered
+A scene renders only when its key changes: the key covers the `.blend` and the library files it
+links (by content), the scene's name, the size, the screen PNGs the scene shows, the quality and
+the renderer's code (`scene.scene_key`), so editing text, images or relations never re-renders a
+scene. A save in Blender changes the file's hash, and with it the key of every slide whose scene
+is in that file. The editor and the CLI share `cache/scene/`: a final the editor rendered
 is the one the export uses.
 
 If a slide's PNG for the current hash already exists and its slide key (below) still points at this
@@ -282,19 +292,26 @@ export must match the file on disk.
 ```mermaid
 flowchart LR
   PJ["project.json"] --> H["sha256 of each file, sorted by path"]
+  BL["*.blend · scenes/**/*.blend"] --> H
   SC["screens/*"] --> H
   AS["assets/*"] --> H
   FT["fonts/*"] --> H
   H --> SH["source hash = sha256(path:hash lines)"]
   SH --> K["cache/&lt;hash&gt;/: slide renders, measurements, audit"]
   SH --> E["export.json.sourceHash"]
-  PJ --> SP["a slide's scene spec (files by content) + quality + renderer"]
-  SP --> SK["scene key → cache/scene/&lt;key&gt;"]
+  BL & SC --> SCH["scene hash (the .blend files + screens/)"]
+  SCH --> SIG["the editor's scene signature + SSE changed"]
+  PJ & BL --> SP["a slide's scene spec: its .blend + linked libraries + screen PNGs (by content), scene name, size"]
+  SP --> SK["scene key (+ quality + renderer) → cache/scene/&lt;key&gt;"]
 ```
 
 A different hash means a different cache folder, so stale results are never read. No "stale"
-bookkeeping is needed. The two keys differ on purpose: the source hash changes with every edit,
-the scene key only with what Blender sees.
+bookkeeping is needed. The keys differ on purpose: the source hash changes with every edit, the
+scene hash only when a scene file or a screen page does, and the scene key only with what Blender
+renders for one slide. Blender's `.blend1` backups are not source. A file's hash is memoized by
+path, size and modification time, so a megabytes-large `.blend` is read again only when it
+changes. What a `.blend` holds (`describe`) is cached under the file's hash and the renderer's, at
+`cache/scene/info-<file hash>-<renderer>.json`.
 
 ---
 

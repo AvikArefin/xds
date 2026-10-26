@@ -16,7 +16,7 @@ the rules below have little left to catch.
 Rules are not a substitute for taste. They catch the mistakes that are almost always mistakes,
 such as overlapping text, unreadable contrast, text under the platform's UI, or two sizes that are
 nearly but not quite the same. They judge type, images, spacing and composition; how the product
-looks (its light, its materials, how it separates from the backdrop) is for the eye. They also flag *ambiguity*: things that look accidental rather than
+looks (its light, its materials, how it separates from the set) is for the eye. They also flag *ambiguity*: things that look accidental rather than
 deliberate. When breaking a rule *is* the design, record that in the source (§7) and the audit
 respects it.
 
@@ -104,7 +104,7 @@ type         level     default  min  max   line-height  max lines  chars/line
              caption   31       28   35    1.30–1.60    3          ≤ 60
 budget       ≤ 35 words per slide · ≤ 2 font families · ≤ 4 distinct sizes · ≤ 7 blocks
 contrast     text size > 66.5 px: Lc ≥ 45 · 44.3–66.5 px: Lc ≥ 60 · < 44.3 px: Lc ≥ 75 (60 at weight ≥ 600) (= 16 and 24 px on screen)
-subject      height 30–75% of canvas (a guide for camera.height; not audited)
+subject      frame the product 30–75% of the canvas tall in its Blender scene · keep 1u clear of text
 expression   angles 12° · strokes 0.5u · ornaments star-4, star-8, sparkle · ≤ 2 treatments per slide
 ```
 
@@ -122,14 +122,15 @@ retargets a project the way a designer would: each 2D box is placed again **rela
 content area** of the new format (a block on the margin stays on the margin), images and shapes
 keep their aspect ratio, and explicit px type sizes are multiplied by the ratio of the new level
 band default to the old. Values that are already format-relative are left alone: `scale` factors
-(§1.2: a role's `scale` is a factor of its band default), stack gaps (in u), pins, `place`, the
-camera, rotation. The editor's **Format** selector does the same through `/api/reflow` and asks
-first. Audit afterwards: reflow keeps proportions, not line breaks.
+(§1.2: a role's `scale` is a factor of its band default), stack gaps (in u), pins, rotation. The
+scene is Blender's: it renders at the new size, framed by its own camera. The editor's **Format**
+selector does the same through `/api/reflow` and asks first. Audit afterwards: reflow keeps
+proportions, not line breaks.
 
 **Targets: one source, several formats.** The project need not change format to ship in another:
 `xds export PROJECT --format PRESET` (also `xds render` and `xds audit`, and the Present panel's
 **Also export as…**) builds a **target** under `cache/targets/<preset>/`: the source reflowed to
-that preset as a project of its own, with the source's designs, screens, assets and fonts
+that preset as a project of its own, with the source's screens, assets, fonts and scene files
 mirrored by hard link. The target renders with its own orientation class, so the nodes' variants
 for that class apply ([data models §2.5c](./data-models.md#25c-variants-per-orientation-overrides)),
 and the export lands in the **source's** `export/<stamp>-<preset>/` with `sourceFormat` in its
@@ -159,19 +160,17 @@ blocks only). Contrast, images, the product and composition need `xds audit`.
 
 ```text
 xds audit PROJECT
-  1. check     Pydantic gate + references + models                        (no browser)
+  1. check     Pydantic gate + references + the slides' scenes             (no browser)
   2. render    Blender renders each slide's scene (cached by scene key);
                Playwright opens /render?slide=… per slide over it          (architecture §4)
   3. measure   the page reports SlideMeasure: text line rects, boxes,
-               where the products landed (scene meta), the 2D layers'
-               alpha masks, a composite without the type                   (data-models §5.1)
+               the 2D layers' alpha masks, a composite without the type    (data-models §5.1)
   4. rules     xds/audit/rules/*.py run on measurements + pixels (numpy)
   5. report    cache/<hash>/audit.json + annotated PNG per slide
 ```
 
-Rules read **only what was drawn**: real line boxes, real font sizes, real pixels, and the
-products' bounds as the renderer projected them. Nothing is estimated, so a rule can't disagree
-with the image.
+Rules read **only what was drawn**: real line boxes, real font sizes and real pixels. Nothing is
+estimated, so a rule can't disagree with the image.
 
 Every rule is a small function with a docstring stating the design principle behind it:
 
@@ -279,7 +278,7 @@ it, with the expressive band (§1.2). The expression rules (§8) judge it from t
 Contrast is measured against the **actual pixels behind each line**: the scene and the images,
 without the type (the background-only composite), not against a declared color. For each line,
 the audit takes the text color and the background pixels under the line's ink rect, and scores
-the worst 10 % of them, so a lit backdrop is judged at its weakest point.
+the worst 10 % of them, so a lit set is judged at its weakest point.
 
 The score is **APCA Lc** (perceptual, size-aware, the basis of WCAG 3), implemented in
 `xds/audit/contrast.py`. The WCAG 2 ratio is reported alongside it for reference.
@@ -297,28 +296,26 @@ The score is **APCA Lc** (perceptual, size-aware, the basis of WCAG 3), implemen
 | `COMPETING_HEADLINES` | warn | ≥ 2 blocks at the slide's top level that are not in the same group | one message per slide |
 | `HIERARCHY_ORDER` | warn | a lower-level block comes before the top-level block in reading order (top → bottom, left → right), unless it sits directly above within 1.5 × its line height (a kicker) | read the most important thing first |
 | `POSITION_NEAR_MISS` | info | an element's center is 2–5 % of `s` away from the canvas center or a third line | commit to center or to a third |
-| `LOPSIDED` | info | the visual-mass centroid (alpha × contrast) is > 0.2 s from center and no element counterweights it | balance |
-| `CROWDED` | warn | content (text ink ∪ the products' bounds ∪ images) covers > 65 % of the content area | negative space is what makes a layout breathe |
-| `TOO_MANY_ELEMENTS` | warn | > 7 visible blocks | |
+| `LOPSIDED` | info | the visual-mass centroid (the 2D layers' alpha × contrast, plus the scene's pixels that stand out from the background) is > 0.2 s from center and no element counterweights it | balance |
+| `CROWDED` | warn | content (text ink ∪ images) covers > 65 % of the content area | negative space is what makes a layout breathe |
+| `TOO_MANY_ELEMENTS` | warn | > 7 visible 2D blocks (text and images) | |
 
 ### 4.6 The product (not audited)
 
-v3 judged the 3D layer's pixels in the browser: exposure, separation from the background, the
-subject's size, text near or over it, and device screens' legibility. v4 renders the scene in
-Blender, with real shadows, bounce light and a real backdrop, and those judgments are left to the
-eye. What remains measurable stays: contrast reads the scene's real pixels, and composition
-counts the products by the bounds the renderer reports. `SCREEN_ASPECT_MISMATCH` (a screen page
-whose aspect differs from its mesh's by more than 2 %) is still a structural check.
+Before Blender, the audit judged the 3D layer's pixels in the browser: exposure, separation
+from the background, the subject's size, text near or over it, and device screens' legibility.
+Now the scene is Blender's picture, and those judgments are left to the eye. xds doesn't know where the products are: it
+reads the scene's pixels only, so contrast measures the text against them and `LOPSIDED` counts
+the ones that stand out from the background.
 
 ### 4.7 Structural (`check`)
 
-Schema errors, unknown references (`UNKNOWN_ROLE`, `UNKNOWN_ASSET`, `UNKNOWN_OBJECT`,
-`UNKNOWN_COLOR`, including a backdrop color that is neither a token nor a hex), layout relations
-(`STACK_ANCHOR`, `ALIGN_TARGET`, `STACK_CYCLE`, `LAYOUT_CONFLICT`, `GROUP_UNKNOWN`:
-[data models §2.5a](./data-models.md#25a-layout-relations-that-resolve-to-a-box)), variants
-(`VARIANT_INVALID`), models (`UNKNOWN_PART`, `UNKNOWN_CLIP`, `PART_OUT_OF_RANGE`, `MODEL_INVALID`,
-`SCREEN_ASPECT_MISMATCH`), missing files and path escapes. These are always errors and can't be
-waived.
+Schema errors, unknown references (`UNKNOWN_ROLE`, `UNKNOWN_ASSET`, `UNKNOWN_COLOR`,
+`UNKNOWN_SCREEN`, including a mesh whose `xds_screen` names a screen the project doesn't have),
+scenes (`SCENE_FILE`, `NO_SCENE_FILE`, `UNKNOWN_SCENE`: a slide's scene isn't in its .blend),
+layout relations (`STACK_ANCHOR`, `ALIGN_TARGET`, `STACK_CYCLE`, `LAYOUT_CONFLICT`,
+`GROUP_UNKNOWN`: [data models §2.5a](./data-models.md#25a-layout-relations-that-resolve-to-a-box)),
+variants (`VARIANT_INVALID`), missing files and path escapes. These are always errors and can't be waived.
 
 Some checks are warnings, which `xds check` lists without blocking anything: `SHAPE_INVISIBLE`
 (an ornament with `fill: "none"` and no stroke) and `SHAPE_PARAM_UNKNOWN` (a knob the shape
@@ -379,7 +376,7 @@ A finding whose fix is one concrete value carries it twice: as the `fix` sentenc
 reads, and as `edits`, the same value as field writes a program applies. An edit's `path` is
 dotted, in JSON keys, from the node when `nodeId` is set (`box.y`, `data.size`,
 `layout.stack.gap`: a stacked block moves by its gap, never by `box.y`), from the slide when only
-`slideId` is (`camera.height`), else from the project (`brand.typography.body.size`). A missing `value` deletes the key. Advice (`shorten the text`, `add a
+`slideId` is, else from the project (`brand.typography.body.size`). A missing `value` deletes the key. Advice (`shorten the text`, `add a
 scrim`) has no `edits`.
 
 ```text
@@ -491,7 +488,6 @@ no treatment.
 | `SKEW_MIXED` | warn | a skew not in `expression.skews`; without a system, more than one skew on a slide | one slant |
 | `STROKE_OFF_SCALE` | warn | a text, plate or ornament stroke not in `expression.strokeWidths`; without a system, a width off the quarter-unit scale, or more than two widths on a slide | one line weight |
 | `EXTRUDE_DIRECTION_MIXED` | warn | extrusions and directed repeats differ from `expression.extrudeAngle` (or from each other) by more than 10° | one light |
-| `EXTRUDE_AGAINST_LIGHT` | info | on a slide with products, a clearly horizontal extrusion falls towards the side the key light comes from (`lighting.angle − camera.yaw`) | shadows agree |
 | `ORNAMENT_FAMILY_MIXED` | warn | a shape not in `expression.ornaments`; without a system, shapes from more than one family (stars · rings · grids) | one family of motifs |
 | `MOTIF_SCALE_OFF` | info | an ornament's larger side is not a multiple of `u` (± 2 px), or a slide uses more than three ornament sizes | motifs on the spacing scale |
 | `RADIUS_OFF_SYSTEM` | info | a plate or rect corner radius not in `expression.radii`; without a system, more than two radii on a slide | one corner |

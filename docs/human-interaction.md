@@ -28,9 +28,9 @@ editor.
 | Area | Contents |
 | --- | --- |
 | **SlideRail** (left) | slides (click, drag to reorder, double-click the name to rename, `+`, duplicate, trash); **Audit** (**Live**: the text and spacing rules run on the active slide after every edit, a preview with its own counts and findings; then the audit's counts, findings with a **Fix** link where the fix is one value, **Fix all on this slide**, an eye to hide or show them on the canvas, `Shift + A`); **Format** (preset or custom size); toolbar: Open, Search, Snapshots, Undo, Redo, Save |
-| **Stage** (center) | the mode switch (Present, then the layers front → back: Text, 2D, Scene); in Scene: what dragging an object does (**Move**, **Turn**, **Size**); in Text and 2D: Snap and Guides (`G`). The canvas is the export's own renderer. Zoom floats at its bottom-right (click the % to fit), the **scene status** at its bottom-left. After an audit, findings are outlined on the canvas. |
-| **Side panel** | Present: **Layers**, **Master** (the nodes on every slide, and whether this slide shows them) and **Exports**. Scene: the slide's objects, **+ Add model…** (Library or From file), **+ Add shape…**. 2D: **+ New image…** (Library logos, the project's images, or **Shape…**: a drawn ornament). Text / 2D: the layer's nodes, flow groups folded under their group's row, and **+ New …** |
-| **Inspector** (right) | Present: the brand (colors, type roles, default lighting, default backdrop, final render quality). Scene: the object's pose and **Place on canvas**, the slide's Camera, Lighting and Backdrop. Text and 2D: the selected node's box, its **Layout** (what it is attached to, the pin diagram, **Attach to…**, fit to text), its **Group** when it is in one (direction, gap, align, padding, the box's pins, Ungroup), **Master** (show on every slide), **Variant** (an override for this format's orientation class) and its layer's fields (Text adds **Wrap** and **Treatments**). |
+| **Stage** (center) | the mode switch (Present, then the layers front → back: Text, 2D, Scene); in Scene: **Open in Blender**; in Text and 2D: Snap and Guides (`G`). The canvas is the export's own renderer. Zoom floats at its bottom-right (click the % to fit), the **scene status** at its bottom-left. After an audit, findings are outlined on the canvas. |
+| **Side panel** | Present: **Layers**, **Master** (the nodes on every slide, and whether this slide shows them) and **Exports**. Scene: **Scenes** (the scene files, each scene with the slides using it; **Reload**) and **Add model to this scene…** (Library (linked) or From file…). 2D: **+ New image…** (Library logos, the project's images, or **Shape…**: a drawn ornament). Text / 2D: the layer's nodes, flow groups folded under their group's row, and **+ New …** |
+| **Inspector** (right) | Present: the brand (colors, type roles). Scene: **Scene** (which scene the slide shows, its file, camera and final engine, **Open in Blender**, **New scene for this slide**) and **Screens**. Text and 2D: the selected node's box, its **Layout** (what it is attached to, the pin diagram, **Attach to…**, fit to text), its **Group** when it is in one (direction, gap, align, padding, the box's pins, Ungroup), **Master** (show on every slide), **Variant** (an override for this format's orientation class) and its layer's fields (Text adds **Wrap** and **Treatments**). |
 
 **Layers** (Present): Scene at the back, then 2D, then Text; the order is fixed. The eye hides a
 layer on the canvas only, so you can work on what's under it; it is never saved, and exports
@@ -48,7 +48,7 @@ A selected row adds bring forward, send backward and delete.
 | **Present** | `1` | nothing on the canvas; the brand and exports |
 | **Text** | `2` | `type` nodes |
 | **2D** | `3` | `image` nodes |
-| **Scene** | `4` | `render` nodes, the camera, the lighting and the backdrop |
+| **Scene** | `4` | which Blender scene the slide shows; the scene itself is changed in Blender |
 
 Every layer is visible (unless hidden with its eye in Layers); the mode decides which one you can
 edit, and the store rejects edits to any other.
@@ -68,33 +68,26 @@ Shortcuts are ignored while typing in a field.
 | `Cmd/Ctrl + D` | duplicate the selection; with nothing selected, the slide |
 | `Cmd/Ctrl + C` · `V` | copy the selection (or, with nothing selected, the slide) · paste |
 | `Cmd/Ctrl + G` · `Shift + Cmd/Ctrl + G` | group the selection as a column · ungroup |
-| arrows | nudge: 2D 1 px (`Shift`: `u`); Scene 1 cm (`Shift`: 10 cm) |
-| `M` · `R` · `S` (Scene) | dragging an object moves it · turns it · sizes it |
+| arrows | nudge the selection 1 px (`Shift`: `u`) |
 | `Escape` | close the palette or a list; clear the selection |
 | drag a knob on a selected block's edge | attach that edge: onto a block beyond it, stack against it (the top knob onto a block above: *below it*); onto a block beside it, share the edge; onto the canvas, pin it to the nearest line (margin, center, third, edge). A label says what you'll get; nothing moves when you let go |
 | click a group member · double-click | select the whole flow group · work on that one member (until you click outside the group) |
 | drag a related block | edits its relation instead of its box: a stack's gap, a pin's or align's offset (whole units while Snap is on); a side the layout sizes snaps back. In a group: along the flow, past a neighbor's center, it reorders; across, it snaps back; the whole group moves the group |
 | drag or resize a block | **gap readouts**: the gap to the nearest block above, below, left and right, in `u`, with `=` when two sides match; with Snap on, a gap snaps to the `u` scale when no edge, margin or third is closer (`Alt` inverts snapping) |
 
-Scene: Blender renders what you see. While you drag, the canvas shows fast previews as they
-arrive (a dashed outline follows the pointer at once); when you stop, the final renders
-(Cycles, a few seconds; the status at the bottom-left shows its progress). **Drag an object** to
-move it on the canvas (a placed object's `place`, else the subject's `camera.x/y`), or with
-**Turn** or `Alt` to spin and tilt it (`pose.rotation`), or with **Size** to scale it. On the empty
-canvas, **left-drag** orbits (`yaw`/`pitch`), **right-drag** moves the subject (`x`/`y`),
-**scroll** resizes it (`height`; over a placed object, that object), **`L` + drag** swings the
-light (`angle`/`elevation`). Clicking any part of a model selects the whole model: parts,
-animation and device screens are set in the file by an agent, and the editor keeps them as they
-are.
+Scene: Blender renders what you see, and **the scene is Blender's**: the products, their set and
+light, the camera and the render settings are changed in Blender, not on the canvas (a hint on
+the canvas says so). **Open in Blender**, change the scene there and save (`Cmd/Ctrl + S`): the
+editor shows a quick preview at once and the final once things are still, keeping the older
+picture meanwhile. Dropping a `.glb` or `.gltf` on the canvas imports it into the slide's scene.
 
 **Copy and paste** is the editor's own clipboard (not the system one; it empties when another
 project opens). Pasted nodes land on the active slide **in the same place** as the originals, in
 front, selected, and the editor switches to their layer. A stacked text block keeps its anchor when
-the anchor was copied with it or is on that slide; otherwise it is released where it is. A 3D node
-pasted onto a slide that already shows its object gets a copy of the object (one object appears at
-most once per slide). A copied slide is pasted right after the active one, and **duplicate** (the
-rail's copy icon, or `Cmd/Ctrl + D` with nothing selected) inserts a copy right after the
-original. Copies never carry audit exceptions: audit them again.
+the anchor was copied with it or is on that slide; otherwise it is released where it is. A copied
+slide is pasted right after the active one, and **duplicate** (the rail's copy icon, or
+`Cmd/Ctrl + D` with nothing selected) inserts a copy right after the original; both show the
+original's scene. Copies never carry audit exceptions: audit them again.
 
 With several 2D nodes selected, the inspector shows their shared values (`—` where they differ)
 and the toolbar adds **Align** and **Distribute**. Selection survives edits, undo, save and
@@ -103,8 +96,8 @@ reloads from disk. Undo has one step per drag or field change.
 ## 4. Walkthroughs
 
 - **New project**: `Cmd/Ctrl + O` → **New project** → name, folder, format → **Create**. (Terminal:
-  `xds init ~/xd-projects/launch --name "Launch"`.) It starts with one slide on a `solid`
-  backdrop, a one-color brand, and an `AGENTS.md` for AI agents.
+  `xds init ~/xd-projects/launch --name "Launch"`.) It starts with one slide whose scene (`s1` in
+  `scene.blend`) is a paper-colored studio, a one-color brand, and an `AGENTS.md` for AI agents.
 - **Start from a layout**: `Cmd/Ctrl + K` → **Apply layout…** → a layout (its intent is the
   hint) → **Fill this slide** (your text blocks keep their words and take the layout's places by
   level), **Replace this slide's text and 2D** (the scene stays) or **New slide after
@@ -171,12 +164,17 @@ reloads from disk. Undo has one step per drag or field change.
   values). To see the deck in another class without changing the project, use the Present
   panel's **Also export as…** (below), or `xds reflow . --check` for a table of what breaks per
   class.
-- **Backdrop**: what the products stand in front of, rendered with the scene. Scene inspector →
-  **Backdrop**: **Solid** (a flat color, exact to the hex, the products' shadows on it; untick
-  **Shadow** to leave them off) or **Sweep** (a studio paper roll in the **Wall** color with an
-  optional **Floor**, lit with the scene). It overrides the project's backdrop on this slide;
-  **Use for all slides** makes it the project's, and Present → Brand → **Default backdrop** edits
-  that. A new slide takes the backdrop of the one before.
+- **Change the scene**: `4` → **Open in Blender** (the toolbar, the Scene inspector, or the
+  palette's **Open this slide's scene in Blender**). Blender opens on the slide's scene: change
+  the products, the set, the light or the camera there and save; the slide re-renders here. The
+  xds device models are in Blender's asset browser as "xds models". If an xds command changed the
+  file while Blender had it open, use File ▸ Revert in Blender before saving there.
+- **A scene of its own**: a new slide shows the same scene as the slide before it. Scene
+  inspector → **New scene for this slide** (or the palette) copies that scene, names it after the
+  slide and shows it on the slide. To show another scene of the same file, pick it in **Shows**
+  (its hint names the other slides using it) or click it in the **Scenes** panel; that is an
+  undoable edit. A name the file doesn't have is flagged *not in the file*. (Terminal: `xds scene
+  list`, `xds scene new . s3 --from s2`.)
 - **Logo**: `3` → **+ New image…** → **Library** → a cortextech logo (`full-logomark` on dark
   backgrounds, `-white-bg` on white; always the full logo, on every slide). It's referenced, never copied, and
   arrives at its own aspect with Contain fit.
@@ -187,17 +185,12 @@ reloads from disk. Undo has one step per drag or field change.
   sets the shape, the stroke width (in u) and color, the fill (Default, None or a brand color) and
   the shape's own knobs (points, count, spread, radius, angle, sweep). The audit's expression rules
   keep ornaments to one family and one stroke width per slide.
-- **3D model**: `4` → **+ Add model…** → **Library** (iPhone 17 Pro, MacBook Pro 14″, referenced,
-  never copied) or **From file…** (`.glb`, `.gltf`, or drop on the canvas). It arrives framed and
-  lit. Drag it to place it, scroll to size it; **Turn** (or `Alt`-drag) or the pose fields tilt it
-  on this slide only.
-- **Two products in their own spots**: select each and tick **Place on canvas**, then drag it where
-  it goes and scroll over it to size it (or type X, Y and Height in % of the canvas). The camera
-  keeps the view direction; rotation still applies.
-- **Lighting**: usually nothing to do. Scene inspector → **Lighting**: Look (four thumbnails), Angle
-  (dial), Elevation, Brightness, Tint. Shadows are real: they come from the look's lights. **Use
-  for all slides** makes it the project default. Present → Brand → **Final render** sets the
-  Cycles samples (more is cleaner and slower).
+- **3D model**: `4` → **Add model to this scene…** → **Library (linked)** (iPhone 17 Pro, MacBook
+  Pro 14″; linked, never copied) or **From file…** (`.glb`, `.gltf`, or drop the file on the
+  canvas; it asks for a model id, then converts, checks and keeps it in `assets/models/`). It
+  lands at the scene's origin: place it, light it and frame it in Blender. Which page a device's
+  screen shows is the mesh's `xds_screen` property in Blender; the Scene inspector's **Screens**
+  lists them, each with **Open page**.
 - **Fonts**: Present → Typography header → download button → a Fontshare family. It's fetched once
   into the xds font library and shared by every project.
 - **Format**: the rail's **Format** selector. Picking another preset (or typing a custom size)
@@ -208,8 +201,8 @@ reloads from disk. Undo has one step per drag or field change.
   **Scale** instead of a px **Size**: 1.2 means 1.2 × the level's band default for whatever format
   the project is in. A px size wins over a scale on the same role or block.
 - **Audit**: `A` or **Run audit** (saves first). Click a finding to select its node. A finding
-  whose fix is one value (a position, a size, a gap, the camera height) shows **Fix**: one click
-  applies it as one undo step, switches to the node's layer and selects it. **Fix all on this
+  whose fix is one value (a position, a size, a gap) shows **Fix**: one click applies it as one
+  undo step, switches to the node's layer and selects it. **Fix all on this
   slide** applies every error's and warning's fix on the active slide (it asks first past five)
   and audits again; `info` findings are left to you. **Mark as intentional…** records an
   exception with your reason. (Terminal: `xds fix .`, see
@@ -223,17 +216,19 @@ reloads from disk. Undo has one step per drag or field change.
   `export/<stamp>-<preset>/`; the list shows the preset on that export. (Terminal:
   `xds export . --format PRESET`.)
 - **Outside changes**: when an agent edits the files, the editor reloads at once. The file on disk
-  is the truth, and unsaved editor edits are replaced (a notice says so).
+  is the truth, and unsaved editor edits are replaced (a notice says so). A save in Blender (or a
+  changed screen page) leaves project.json alone: the editor keeps your edits and only re-renders
+  the scene.
 
 ## 5. Feedback
 
 | Where | Shows |
 | --- | --- |
 | status bar | notices; an *n live* chip (click: the Live section); Saved / Unsaved changes; the format and its unit `u` and margin `m` |
-| scene status (canvas, bottom-left) | **Final**; **Rendering preview…**; **Rendering final** with its progress; *showing an older picture* while the next renders; a render error |
-| rail | live findings for this slide (the Live section); audit counts and findings; per-slide error/warning badges |
+| scene status (canvas, bottom-left) | **Final**; **Preview**; **Rendering preview…**; **Rendering final** with its progress; *Waiting to render*; *showing an older picture* while the next renders; a render error (hover: the whole message) |
+| rail | live findings for this slide (the Live section); audit counts and findings; per-slide error/warning badges; thumbnails: the audit's render, else a schematic of the 2D over the newest scene render the editor has (neutral gray until then) |
 | canvas | live findings as thin dashed outlines; audit regions, with the message and fix on hover (both follow the eye toggle, `Shift + A`); the selected block's relations with their chips; a group's dashed box |
-| inspectors | amber fields outside their guide range, fill bars on bounded fields |
+| inspectors | amber fields outside their guide range, fill bars on bounded fields; Scene: a scene not in the file, a scene without a camera, missing linked files, a screen mesh naming a screen the project doesn't have |
 | whole window | the migrate screen for an older project |
 | Present panel | export progress and finished files |
 

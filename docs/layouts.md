@@ -24,7 +24,7 @@ layouts, written by `scripts/build_library_layouts.py`), `GET /api/layouts`,
   "groups": { "intro": { "direction": "column", "gap": 3, "align": "start",
                          "pin": { "left": { "to": "margin" }, "top": { "to": "margin" } },
                          "variants": { "landscape": { "direction": "row" } } } },
-  "subject": { "place": { "x": 72, "y": 58, "height": 55 },        // a hint for the slide's first 3D object
+  "subject": { "place": { "x": 72, "y": 58, "height": 55 },        // where to frame the product: reported, not written
                "variants": { "landscape": { "place": { "x": 74, "y": 55, "height": 72 } } } },
   "nodes": [
     { "id": "headline", "slot": "headline", "level": "headline", "layer": "type",
@@ -42,8 +42,8 @@ They carry no `role` and no px `size`; `data.text` is optional (the slot's place
 `box.x`/`box.y` are placeholders the relations overwrite; `box.w` (or `h`) stays only where no
 relation decides it (a column's width, a logo's size). Nodes' `variants` are kept as they are
 (the renderer resolves them by the format's orientation class); a group's `variants` and the
-subject hint's are resolved when the layout is applied, since groups and `place` have no
-variants of their own.
+subject hint's are resolved when the layout is applied, since groups have no variants of their
+own and the hint is only reported.
 
 ### 1.1 Slots
 
@@ -57,7 +57,7 @@ variants of their own.
 | `caption` | `caption` | Caption |
 | `logo` | an image node whose `asset` is `@logo` | the project's logo asset (one with "logo" in its id or path) |
 | `ornament` | a shape node ([data models §2.5d](./data-models.md#25d-expressive-treatments-typedata-and-shapes-shapedata)) | — |
-| `subject` | not a node: the `subject` hint, written to the slide's first 3D node's `data.place` | — |
+| `subject` | not a node: the `subject` hint, a framing note for the slide's Blender scene | — |
 
 A text slot maps to the project's **first declared role of its level**. A level the brand has
 no role for is reported with the exact role to add (`MISSING_ROLES`, with `suggested`), or
@@ -78,17 +78,19 @@ xds init PROJECT --layout ID                      # seed the first slide (roles 
 | Mode | What happens on the slide |
 | --- | --- |
 | `fill` (default) | Every existing text node whose role's level matches a slot keeps its words, role and color and **takes the slot's layout** (box, relations, scale, treatments), keeping its id so other relations still reach it. Slots nobody fills are created with placeholder text. Text nodes with no slot for their level stay where they are and are listed as `kept`. An existing logo image is re-placed; ornaments are added. |
-| `replace` | The slide's text, image and shape nodes are removed (the scene stays: its 3D nodes, camera and backdrop; groups nobody uses are dropped) and the layout's nodes added. |
-| `new` | A new slide after the given one, with the previous slide's backdrop override, the layout's nodes and groups. |
+| `replace` | The slide's text, image and shape nodes are removed (the scene stays; groups nobody uses are dropped) and the layout's nodes added. |
+| `new` | A new slide after the given one, showing the same scene (and `blend`) as that slide, with the layout's nodes and groups. `xds scene new` gives it a scene of its own. |
 
 In every mode: ids are made project-unique the way the editor does it (`headline`,
 `headline-2`), relations between the layout's nodes are remapped to the ids they got, groups
-are added to the slide (renamed on collision), the `subject` hint lands on the slide's first 3D
-node (a note says to add a model when there is none), and a layout's `expression` is installed
-into `brand.expression` only when the brand declares none. The write goes through the validated
-save path, so a big change (a new slide, most of the nodes replaced) is snapshotted first
-(`xds restore`). The report lists `filled`, `added`, `replaced`, `kept`, `addedRoles`, `notes`
-and the gate's findings on the result; `--dry-run` prints it without writing.
+are added to the slide (renamed on collision), and a layout's `expression` is installed into
+`brand.expression` only when the brand declares none. The `subject` hint is not written: xds
+doesn't place the product, Blender's camera does. The report carries it as
+`subject: { scene, place: { x, y, height } }`, with a note to frame that scene that way in
+Blender (`xds scene open PROJECT --slide ID`). The write goes through the validated save path,
+so a big change (a new slide, most of the nodes replaced) is snapshotted first (`xds restore`).
+The report lists `filled`, `added`, `replaced`, `kept`, `addedRoles`, `subject`, `notes` and the
+gate's findings on the result; `--dry-run` prints it without writing.
 
 In the editor, **Apply layout…** (`Cmd/Ctrl + K`) lists the layouts with their intent, then the
 three modes; the editor saves, applies on the server and reloads, selecting the new slide in

@@ -15,10 +15,10 @@ Most graphic tools make you place everything by hand, one format at a time. XDS 
 
 - **Say where things go, not their coordinates.** "Pinned to the left margin", "a gap under the headline".
   One source renders correctly in Instagram, LinkedIn or any custom size.
-- **Real 3D, lit for you.** Drop in a product model (a phone, a laptop, a robot) and Blender renders
-  it in a studio: path-traced light, real shadows, a flat color or a studio sweep behind it. Put
-  your own app screens on the device's display. While you drag, fast previews follow; when you
-  stop, the final render comes in.
+- **Real 3D, in Blender.** Each slide shows a Blender scene: your product model (a phone, a
+  laptop, a robot), its set, lights and camera are Blender's, and a new project starts with a
+  studio. Put your own app screens on the device's display. The editor shows a fast preview; the
+  export renders with the scene's own settings.
 - **A design reviewer built in.** Rules for spacing, contrast, type sizes and alignment run live.
   Each problem comes with a fix you apply in one click, or with `xds fix`.
 - **Attach things where they are.** Drag a knob from a block's edge onto another block or the
@@ -61,15 +61,16 @@ Carousels made with XDS for cortextech projects. Every slide is a
 
 ## How it works
 
-A slide is a stack of three layers: the **scene** (the products and their backdrop, rendered by
-Blender), 2D **images** and drawn **ornaments**, and **type** (drawn by the browser). You write a
+A slide is a stack of three layers: the **scene** (a Blender scene in the project's
+`scene.blend`, rendered by Blender), 2D **images** and drawn **ornaments**, and **type** (drawn
+by the browser). You write a
 layout as relations (a block pinned to the margin, stacked under another, in a column that flows),
 so the same slide reflows to every format. The design rules run live in the editor and again in
 `xds audit`; a finding's fix is just a field write. A text edit never re-renders a scene: each
 scene is cached by what Blender sees.
 
-A project is an ordinary folder (`project.json` plus screens, assets and fonts), and the editor is
-a view over those files. See [docs/](./docs/README.md) for the architecture, data models and rules.
+A project is an ordinary folder (`project.json`, `scene.blend`, screens, assets and fonts), and
+the editor is a view over those files. See [docs/](./docs/README.md) for the architecture, data models and rules.
 
 ## Setup
 
@@ -127,6 +128,7 @@ Or work like an agent, through files and the CLI (the project's `AGENTS.md` expl
 xds guide ~/xd-projects/launch    # margins, spacing unit, type sizes for this format
 xds layout apply ~/xd-projects/launch hero-left --mode new   # a slide from a layout (relations, no coordinates)
 # edit project.json, screens/
+xds scene open ~/xd-projects/launch --slide s1   # the slide's scene in Blender; save there
 xds check ~/xd-projects/launch    # schema + references, no browser
 xds measure ~/xd-projects/launch  # where the text lands (lines, heights, stacks), no scene
 xds audit ~/xd-projects/launch    # render (Blender + browser) + measure + design rules
@@ -148,7 +150,7 @@ status is 0 on success, 1 on failure or open audit errors.
 | --- | --- |
 | `xds init PROJECT [--name NAME] [--format PRESET \| --size WxH] [--layout ID]` | create a project from the blank template (`--size`: a custom size, no platform preset; `--layout`: seed the first slide from a layout) |
 | `xds open [PROJECT] [--port N] [--no-open] [--no-vite]` | start the editor; without a project it opens the project browser |
-| `xds check PROJECT` | schema, references and models (no browser, no Blender) |
+| `xds check PROJECT` | schema, references and the slides' scenes (no browser, no Blender) |
 | `xds guide PROJECT [--slide ID]` | the design numbers for the format; `--slide` adds measured values |
 | `xds rules [--project PROJECT]` | every audit rule with its principle and thresholds |
 | `xds layout list` · `xds layout show ID` | the shipped slide layouts (written in relations, right in every format) and one layout's slots |
@@ -163,11 +165,14 @@ status is 0 on success, 1 on failure or open audit errors.
 | `xds snapshot PROJECT [--label TEXT]` · `--list` · `--delete ID` | a restorable copy of `project.json` and `screens/` in `.snapshots/` (also taken before a big save); list them; delete one |
 | `xds restore PROJECT ID` | put a snapshot back; the current state is snapshotted first |
 | `xds migrate [PROJECT \| --all] [--dry-run] [--conform]` | upgrade project files to the current schema, and the project's `AGENTS.md` to this version's guide |
-| `xds model add PROJECT FILE --id ID [--name NAME] [--slide ID] [--replace] [--height M \| --scale F] [--front DIR] [--ground]` | check, convert (`.gltf`) and register a model; `--height`/`--front` bring it to real size, facing +Z, standing on its bottom center |
+| `xds scene list PROJECT` | the scene files, their scenes, cameras and screen meshes, and the slides using each |
+| `xds scene open PROJECT [--slide ID]` | Blender's window on a slide's scene, with the xds models in its asset browser; save there and xds re-renders |
+| `xds scene new PROJECT NAME --from SCENE` | copy a scene for a new slide (then set the slide's `scene`) |
+| `xds scene add-model PROJECT SCENE --library ID [--name NAME] [--screen ID]` | link a library model into a scene (never copied); `--screen` shows a screen on its display |
+| `xds scene add-model PROJECT SCENE FILE --id ID [--name NAME] [--screen ID] [--replace] [--height M \| --scale F] [--front DIR] [--ground]` | check, convert (`.gltf`) and import your model into a scene (kept in `assets/models/`); `--height`/`--front` bring it to real size, facing +Z, standing on its bottom center |
+| `xds scene run PROJECT SCRIPT [--save]` | run a Python script in Blender with the scene file open; what it prints comes back |
 | `xds model inspect FILE` | parts, clips, screen meshes, convention warnings |
 | `xds model library` | the device models that ship with xds (iPhone 17 Pro, MacBook Pro 14″) |
-| `xds model add PROJECT --library ID [--slide ID] [--screen ID]` | use a library model by reference (not copied) |
-| `xds model vendor PROJECT ASSET_ID` | copy a library model into the project so it travels without xds |
 | `xds logo library` · `xds logo add PROJECT LOGO` | the cortextech logos that ship with xds · register one as an asset by reference |
 | `xds screen add PROJECT ID [--device PRESET \| --width W --height H --scale S] [--landscape [left\|right]]` | create a device-screen page (`--landscape`: for the device on its side) |
 | `xds screen render PROJECT ID` | render a screen page to PNG to check it flat |

@@ -16,8 +16,8 @@ editor. Everything here goes through files and the `xds` CLI. Every command take
 xds guide PROJECT --json      know the numbers for this format before designing
 xds layout list --json        start a slide from a layout written in relations (no coordinates)
 xds layout apply PROJECT ID --mode new|fill|replace --json
-edit project.json             (and screens/, assets/)
-xds check PROJECT --json      fast: schema, references, models; no browser, no Blender
+edit project.json             (and screens/, assets/); the 3D in scene.blend (§3)
+xds check PROJECT --json      fast: schema, references, the slides' scene names; no browser, no Blender
 xds measure PROJECT --json    seconds: real line breaks, heights and stacks, text-only rules; no scene
 xds audit PROJECT --json      render (scenes in Blender, cached) + measure + rules → findings with fixes
   look at cache/<hash>/annotated/*.png and contact-sheet.png
@@ -55,11 +55,14 @@ Rules of the road:
   can't miss the margin by a pixel. Check wrapping with `xds measure` before rendering: a wide
   display face wraps earlier than it looks.
 - One message per slide: one top-level text block, one subject.
-- The audit doesn't judge the product: its light, materials and separation from the backdrop are
+- Blender owns the 3D. project.json names each slide's Blender scene (`"scene"`); the products,
+  set, lights, camera and render settings are in `scene.blend` (§3), never in project.json.
+- The audit doesn't judge the product: its light, materials and separation from the set are
   for the eye. Judge the 3D against a photo of the real one, and when tuning its look render one
-  slide at a time (`xds render PROJECT --slide s2 --json`), one knob per render. A scene renders
-  in Blender (about 10 s for a product on Apple silicon) and is cached by what it depends on, so
-  text and 2D edits re-render nothing.
+  slide at a time (`xds render PROJECT --slide s2 --json`), one change per render. A scene renders
+  in Blender with its own engine and settings (Cycles: about 10 s for a product on Apple silicon)
+  and is cached by the .blend, its linked libraries, the scene name, the size and the screens it
+  shows, so text and 2D edits re-render nothing.
 - Ask what the product is made of (metal, plastic, 3D print, rubber, glass, and their colors)
   before setting materials, ideally with a photo. A marketing render may show a different product.
 - Don't write exceptions to make the audit pass. An exception needs a real artistic reason,
@@ -119,16 +122,11 @@ The full schema is in [data models](./data-models.md). The most common edits:
                 "story": { "layout": { "pin": { "top": { "to": "safe", "offset": 2 } } } } } }
 
 // a whole slide from a layout: `xds layout apply . split-left --mode new --json` writes the column,
-// its group, the subject's `place` and the roles it needs; `xds layout show split-left` prints them
+// its group and the roles it needs, and reports where to frame the product (`xds layout show` prints it)
 
-// the product, on the right third, a bit smaller
-"camera": { "mode": "frame", "x": 64, "y": 58, "height": 50 }
-
-// two products, each in its own spot (no free camera)
-"data": { "object": "iphone-17-pro", "place": { "x": 30, "y": 60, "height": 70 } }
-
-// darker, more dramatic light for this slide only
-"lighting": { "look": "rim", "angle": 210 }
+// a slide shows a Blender scene: "scene" names it in scene.blend ("blend" picks a file of its own);
+// the products are not nodes, only `image` and `type` are
+{ "id": "s2", "name": "App", "scene": "s2", "nodes": [ … ] }
 ```
 
 `box` values are percentages of the format. `xds guide --json` also gives the margin and unit
@@ -182,19 +180,38 @@ they can't read this guide. Only the two `full-logomark` files are listed in `br
 
 ---
 
-## 3. Bringing in a 3D model
+## 3. The scene and its models
 
-The app knows nothing about Blender. At runtime it loads only **binary glTF (`.glb`)** files.
-`xds model add` also accepts `.gltf` and converts it to `.glb` on import (§3.3).
-Blender is just one convenient way to make models. This section is the contract between the
-modeling tool and the app.
+Everything 3D is a Blender scene, and **Blender owns it**: the products and how they stand, the
+set, the lights, the world, the camera and the render settings. `scene.blend` at the project root
+holds one Blender scene per slide; a slide's `"scene"` names the one behind it, and `"blend":
+"scenes/<name>.blend"` gives a slide a file of its own. xds renders the scene camera's view at the
+format size: an EEVEE preview in the editor, a final with the scene's own engine and settings. The
+details are in [scene](./scene.md).
+
+```bash
+xds scene list PROJECT --json               # the scene files, their scenes, cameras, screens, the slides using each
+xds scene open PROJECT --slide s2           # Blender's window on s2's scene; save there and xds re-renders
+xds scene new PROJECT s3 --from s2          # a copy of scene s2 for a new slide; then set its "scene": "s3"
+xds scene add-model PROJECT s2 --library iphone-17-pro --name Phone [--screen app-home]   # §3.0
+xds scene add-model PROJECT s1 sources/bottle.glb --id bottle --name Bottle               # §3.3
+xds scene run PROJECT sources/turn.py [--save]   # any Python with bpy, the file open; what it prints comes back
+```
+
+`xds check` reports a slide whose scene isn't in its file (`UNKNOWN_SCENE`) and a screen mesh
+showing a screen the project doesn't have (`UNKNOWN_SCREEN`). A slide from `xds layout apply
+--mode new` shows the same scene as the slide it came from; give it its own with `xds scene new`.
+Blender's conventions: meters, Z up, the floor at `z = 0`, a product's front facing −Y. The camera
+is the frame: move or turn it to place the product on the slide. `xds scene run` evaluates every
+scene first, so world matrices are current.
+If the file is open in Blender while an xds command changes it, use File ▸ Revert there before
+saving, or Blender's save overwrites the change.
 
 ### 3.0 Library models: devices that ship with xds
 
 xds ships ready-made device models. They already follow the conventions below, their screen mesh
-is named `Screen`, and each declares the screen size that fits it. **A project references a
-library model; it never copies it**, so every project shows the same device and the files stay
-with xds.
+is named `Screen`, and each declares the screen size that fits it. **A project links a library
+model; it never copies it**, so every project shows the same device and the files stay with xds.
 
 ```bash
 uv run xds model library            # what ships, with each model's screen device preset
@@ -205,12 +222,13 @@ uv run xds model library            # what ships, with each model's screen devic
 | `iphone-17-pro` | iPhone 17 Pro, upright | `iphone-17-pro` (402 × 874 @3) | `Body`, `Display`, `Screen` |
 | `macbook-pro-14` | MacBook Pro 14″ (M5), lid open ~110° | `macbook` (1512 × 982 @2) | `Base`, `Lid` (`rotateX` −25…110, 110 closes it), `Screen` |
 
-`xds model add PROJECT --library ID --slide S [--screen SCREEN]` registers
-`{ "path": "xds:models/<id>/model.glb" }`: an `xds:` path resolves inside the xds install, not the
-project. Everything else (poses, `parts`, `screens`, the audit) works exactly as for a project
-model. To send a project somewhere without xds, `xds model vendor PROJECT ASSET_ID` copies the file
-into `assets/models/` and repoints the asset. In the studio, **Add model… → Library** does the same
-as `--library`.
+`xds scene add-model PROJECT SCENE --library ID --name NAME [--screen SCREEN]` links the model's
+collection from `xds/library/models/<id>/model.blend` and makes a library override of it under an
+empty named `NAME` at the origin. Pose the empty, or the parts (the lid about its hinge); the
+meshes and materials stay in the library. `xds scene open` also offers the library in Blender's
+asset browser as "xds models". `model.blend` is built from `model.glb` and `model.json` on demand
+and isn't committed; when a project moves to another machine, its links are pointed at that xds's
+copy.
 
 The library models are built from their raw downloads by `scripts/build_library_models.py`
 (Blender), which splits out and orients the screen, grounds and centers the model, names and pivots
@@ -220,27 +238,27 @@ moving parts, and compresses it. New library models go through the same script.
 
 | Convention | Why |
 | --- | --- |
-| **Real-world meters** (a 33 cl can is about 0.115 m tall) | the auto-camera and the light rig scale with bounds; wrong units still work but trigger a size warning |
-| **Y-up** on export (Blender's glTF exporter does this by default with `export_yup=True`) | the app's floor is `y = 0` |
-| **Origin at the bottom center**, resting on the floor (Blender: object sits on `z = 0`, origin at its base) | placing the object at `[0,0,0]` stands it on the floor, where its shadow and the backdrop's floor are |
-| **Apply all transforms** before export (rotation and scale = identity) | poses in `project.json` start from a clean state |
+| **Real-world meters** (a 33 cl can is about 0.115 m tall) | a Blender scene is in meters; `xds model inspect` warns outside 1 cm – 10 m (`MODEL_UNITS_SUSPECT`) |
+| **Y-up** on export (Blender's glTF exporter does this by default with `export_yup=True`) | glTF is Y-up; the importer turns it into Blender's Z-up |
+| **Origin at the bottom center**, resting on the floor (Blender: object sits on `z = 0`, origin at its base) | `add-model` puts it at the origin, so it stands on the floor |
+| **Apply all transforms** before export (rotation and scale = identity) | poses start from a clean state |
 | **Principled BSDF materials only**: base color, metallic, roughness, normal, emission, alpha, transmission | these map 1:1 to glTF PBR; procedural node trees do not export and must be **baked** to textures |
 | **Textures packed** into the GLB, ≤ 2048 px | one file, no missing textures |
-| **Reasonable size**: ≤ 20 MB, ≤ 500 k triangles | quick to load in the editor and the headless render |
-| **Front of the product faces +Z** (Blender −Y) | the default camera (`yaw 25`) then sees the front three-quarter |
-| **Moving parts are separate, named objects, parented in a hierarchy, with each origin on its joint** (a lid's origin on its hinge line) | `parts` rotates a node about its own origin; a wrong origin swings the part around the wrong point |
-| **Optional joint limits** as custom properties on the part, exported with `export_extras=True`: `xds.limits = {"rotateX": [-110, 0]}` | the gate rejects poses outside the limits (`PART_OUT_OF_RANGE`) |
+| **Reasonable size**: ≤ 20 MB, ≤ 500 k triangles | quick to import and render |
+| **Front of the product faces +Z** (Blender −Y) | it faces a camera on −Y, where a scene's camera usually sits |
+| **Moving parts are separate, named objects, parented in a hierarchy, with each origin on its joint** (a lid's origin on its hinge line) | a part turns about its own origin; a wrong origin swings it around the wrong point |
+| **Optional joint limits** as custom properties on the part, exported with `export_extras=True`: `xds.limits = {"rotateX": [-110, 0]}` | `xds model inspect` lists them with the parts |
 | **A device screen is its own mesh named `Screen`** (or `Screen.*`), with UVs filling 0–1 the right way up and the display's aspect ratio | a [screen](#4-device-screens) is mapped onto it as a texture |
 
-**Materials render exactly as exported.** The scene renderer imports the GLB into Blender as it
-is (only lights and cameras are dropped), so the realism has to be in the file:
+**Materials render as imported.** `add-model` imports the GLB into the scene as it is (only lights
+and cameras are dropped; the scene has its own), so the realism has to be in the file, or set
+afterwards in Blender like any material:
 
 - `metallic` is **1 for metal, 0 for everything else** (plastic, 3D prints, rubber, silicone).
   In-between values look like neither.
-- **Metal shows only what it reflects**, and it reflects the studio and the backdrop
-  ([lighting §2.3](./lighting-and-backdrops.md#23-what-to-expect)). Very dark
-  metal reads as a flat hole: give black anodized metal a charcoal base color (around linear 0.2)
-  with roughness around 0.5.
+- **Metal shows only what it reflects**: the scene's lights and world. Very dark metal reads as a
+  flat hole: give black anodized metal a charcoal base color (around linear 0.2) with roughness
+  around 0.5.
 - **Black plastic** stays near black (linear around 0.02); a gray base color reads as gray. Its
   shape comes from a low-ish roughness (around 0.3), so faces toward the light pick up a sheen.
 
@@ -268,19 +286,13 @@ bpy.ops.export_scene.gltf(
 "
 ```
 
-Keep `.blend` files and scripts in the project's `sources/` folder (ignored by the app) or
-anywhere outside the project.
+Keep `.blend` files and scripts in the project's `sources/` folder (XDS ignores it) or anywhere
+outside the project.
 
-Optional compression with **glTF-Transform**, which the app's loader decodes:
-
-```bash
-npx @gltf-transform/cli optimize sources/bottle.glb sources/bottle.opt.glb --compress meshopt --texture-compress webp
-```
-
-### 3.3 Wiring it into the project
+### 3.3 Adding it to a scene
 
 ```bash
-uv run xds model add ~/xd-projects/launch sources/bottle.glb --id bottle --name "Bottle" --slide s1
+uv run xds scene add-model ~/xd-projects/launch s1 sources/bottle.glb --id bottle --name Bottle
 ```
 
 This one command:
@@ -288,8 +300,8 @@ This one command:
 0. **converts** the file if needed. It keeps the original in `sources/`:
    - `.gltf` (+ `.bin` + textures) is packed into one `.glb` with `@gltf-transform/cli copy`, which
      changes nothing else;
-   - `.dae` (Collada) is refused: Blender, the scene renderer, dropped Collada in version 5.
-     Export glTF from the source tool (Blender 4.x still imports `.dae` and exports `.glb`);
+   - `.dae` (Collada) is refused: Blender dropped Collada in version 5. Export glTF from the
+     source tool (Blender 4.x still imports `.dae` and exports `.glb`);
 1. **inspects** the GLB (`xds/models3d.py`, standard library only: it reads the GLB header and
    JSON chunk): glTF 2.0, required extensions supported, bounds from the `POSITION` accessors'
    `min`/`max`;
@@ -304,57 +316,39 @@ This one command:
    `MODEL_NOT_GROUNDED` (min y not ≈ 0), `MODEL_OFF_CENTER` (x/z center far from the origin),
    `MODEL_HEAVY` (size or triangle count), `MODEL_UNSUPPORTED_EXTENSION`,
    `MODEL_DUPLICATE_PART_NAMES` (parts must have unique names to be addressable);
-4. **copies** it to `assets/models/bottle.glb` and registers
-   `{ "id": "bottle", "path": "assets/models/bottle.glb", "kind": "model" }`;
-5. **adds** the catalog object `{ "id": "bottle", "kind": "model", "asset": "bottle", "pose": identity }`;
-6. with `--slide`, **adds** a render node to that slide. With the default auto-camera and
-   lighting, the product is already framed and lit.
+4. **copies** it to `assets/models/bottle.glb` (project.json doesn't list it: its asset kinds are
+   `image` and `svg`);
+5. **imports** it into scene `s1` under an empty named `Bottle` at the origin, dropping its lights
+   and cameras.
 
 `xds model inspect FILE --json` runs steps 0, 1 and 3 without changing the project. It also lists the
 model's **parts** (the node tree with names, pivots and limits), its **animation clips** with
 durations, and any **screen meshes** with their aspect ratio and a recommended screen size.
-To replace a model, re-run `add` with the same `--id` and `--replace`. Poses and render nodes are
-kept. To fix a model already in the project in place:
-`xds model add PROJECT assets/models/doorbell.glb --id doorbell --replace --height 0.16 --front back`
-(then remove the scale and rotation the slides used to compensate).
+`--replace` overwrites `assets/models/<id>.glb`; scenes that imported the old file keep their copy
+until you import it again.
 
-Doing the same by hand (copy the file, add the asset, object and render node to `project.json`)
-is equally valid. `xds check` will report anything missing.
+### 3.4 Posing
 
-### 3.4 Primitives
+Pose a model in its scene: move, turn and scale the empty `add-model` made, and turn a part about
+its own origin (the MacBook's `Lid` about its hinge). Set pieces (a podium, a plinth, a floor disc)
+are ordinary Blender objects. Do it in Blender (`xds scene open`) or with a script, one change per
+run, then render the slide and look:
 
-For simple set pieces (podium, plinth, floor disc), use primitives instead of a model:
-
-```json
-{ "id": "podium", "name": "Podium", "kind": "cylinder",
-  "params": { "radiusTop": 0.18, "radiusBottom": 0.18, "height": 0.08 },
-  "material": "matte-stone", "pose": { "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] } }
+```python
+# sources/turn.py: xds scene run PROJECT sources/turn.py --save
+import math, bpy
+bpy.data.scenes["s1"].objects["Laptop"].rotation_euler.z += math.radians(-20)
 ```
 
-Stand the product on it by setting the product's pose `position[1]` to the podium height.
-
-### 3.5 Posing a multi-part model
-
-Only you (the agent) articulate parts. The editor moves the model only as a whole: move, rotate,
-scale, and the camera. Write the parts on the render node of the slide:
-
-```json
-{ "id": "laptop-s1", "name": "Laptop", "layer": "render",
-  "data": { "object": "macbook",
-            "pose": { "position": [0, 0, 0], "rotation": [0, -20, 0], "scale": [1, 1, 1] },
-            "parts": { "Lid": { "rotate": [-15, 0, 0] } } } }
-```
-
-`rotate` and `move` are **relative to the part's rest pose**: `[0,0,0]` is the pose as modeled.
-For rigged or animated models, `"animation": { "clip": "Open", "time": 0.8 }` freezes a clip at a
-moment instead. `xds check` reports unknown part names, unknown clips and limit violations.
+Without `--save` the script runs and nothing is written; `print` to read the scene (objects, their
+bounds, the camera).
 
 ---
 
 ## 4. Device screens
 
 Device models (a phone, a laptop) are fixed assets. The UI on their screens is a small HTML page
-that you write. XDS renders the page to an image and maps it onto the device's `Screen` mesh, unlit,
+that you write. XDS renders the page to an image and maps it onto the device's screen mesh, unlit,
 so the colors stay exact.
 
 ### 4.0 Recipe: an app UI on the iPhone (or MacBook)
@@ -364,15 +358,13 @@ P=~/xd-projects/launch
 uv run xds screen add $P app-home --device iphone-17-pro        # 1. the screen page, sized for the model
 #                                                                 2. write screens/app-home/index.html (§4.3–4.4)
 uv run xds screen render $P app-home                             # 3. look at it flat
-uv run xds model add $P --library iphone-17-pro --slide s2 --screen app-home   # 4. the phone, showing it
+uv run xds scene add-model $P s2 --library iphone-17-pro --name Phone --screen app-home   # 4. the phone, showing it
 uv run xds render $P                                             # 5. look at the slide
 ```
 
-Step 4 adds the render node `{ "object": "iphone-17-pro", "screens": { "Screen": "app-home" } }`.
-The phone is added once per project; on later slides, add another render node for the same object
-with a different screen. For the laptop use `--device macbook` and `--library macbook-pro-14`.
-A product shot and an app shot are just different slides: one slide's render node shows the
-product model, the next shows the phone.
+Step 4 links the phone into scene `s2` and sets `xds_screen` to `app-home` on its `Screen` mesh
+(§4.2). For the laptop use `--device macbook` and `--library macbook-pro-14`. A product shot and an
+app shot are just different slides: one slide's scene shows the product model, the next the phone.
 
 ### 4.1 Create a screen
 
@@ -393,14 +385,14 @@ The `--device` presets set the logical size, scale and safe area:
 | `macbook` (14″) | 1512 × 982 | 2 | 32 (menu bar) / 0 |
 | `desktop` | 1440 × 900 | 2 | 0 / 0 |
 
-Treat these as starting values and check them against the device model you were given.
-`xds model inspect` prints the screen mesh's aspect ratio, and `xds check` reports
-`SCREEN_ASPECT_MISMATCH` when the screen's size doesn't match it.
+Treat these as starting values and check them against the device model you were given:
+`xds model inspect` prints the screen mesh's aspect ratio and a recommended screen size.
 
 `--landscape` (or `--landscape right`) makes a landscape page for a device on its side: the
 preset's size swapped (874 × 402), the safe area on both sides and the bottom, no status bar.
-Design it upright; the texture is turned onto the portrait screen mesh. Turn the device with pose
-rotation z = 90 (its top on the left) or, for `right`, z = −90.
+Design it upright; the page is drawn upright on the portrait screen mesh once you turn the device
+in its Blender scene a quarter turn counter-clockwise as the camera sees it, so its top is on the
+left (for `right`, the other way round).
 
 For pictures inside a screen (a camera frame with boxes around what it detected),
 `xds grid PROJECT screens/<id>/photo.jpg` writes a copy with a labeled % grid to read positions
@@ -408,11 +400,15 @@ from.
 
 ### 4.2 Put it on a device
 
-```json
-"data": { "object": "iphone", "screens": { "Screen": "app-home" } }
+A mesh shows a screen when its Blender object has the custom property `xds_screen` set to the
+screen id (Object properties ▸ Custom Properties). `--screen` sets it; by hand or in a script:
+
+```python
+bpy.data.scenes["s3"].objects["Screen.001"]["xds_screen"] = "settings"
 ```
 
-Different slides can show different screens on the same device.
+`xds scene list` names each scene's screen meshes. Different slides can show different screens on
+the same device.
 
 ### 4.3 Writing the UI: toolkit
 
@@ -433,9 +429,10 @@ included with `<xds-include src="status-bar"></xds-include>`, which is replaced 
 (including `xds:` library fonts) and relative URLs resolve locally; any other network request is blocked, so a screen
 renders the same offline.
 
-A mesh counts as a screen when its name, before any `.suffix`, ends in "screen" (`Screen`,
-`Screen.001`, `CoverScreen`). It needs UVs (`TEXCOORD_0`); `xds model inspect` warns
-`MODEL_SCREEN_NO_UV` when they are missing.
+`--screen` marks a model's screen meshes: a library model's are those its `model.json` lists; in
+your own model, a mesh whose name, before any `.suffix`, ends in "screen" (`Screen`, `Screen.001`,
+`CoverScreen`). It needs UVs (`TEXCOORD_0`); `xds model inspect` warns `MODEL_SCREEN_NO_UV` when
+they are missing.
 
 ### 4.4 Rules for convincing UI
 
@@ -465,14 +462,13 @@ A mesh counts as a screen when its name, before any `.suffix`, ends in "screen" 
 
 ---
 
-## 5. Backdrops
+## 5. Light and the set
 
-The products stand in front of the slide's backdrop, rendered with them: `"backdrop": { "kind":
-"solid", "color": "paper" }` (a flat color, exact to the hex, the products' shadows on it) or
-`{ "kind": "sweep", "color": "stone", "floor": "moss" }` (a lit studio paper roll). Set it on the
-project and override fields per slide ([lighting and backdrops §4](./lighting-and-backdrops.md#4-backdrops)).
-The sweep is placed opposite the camera and scaled to the product, so moving the product or the
-camera never needs a backdrop edit.
+The set (floor, wall, sweep, background color), the lights and the world are ordinary Blender
+objects and settings in each scene; a new project's scene is a paper-colored studio with soft area
+lights. Change them in Blender or with `xds scene run`, like anything else in the scene
+([scene](./scene.md)). The project template's `AGENTS.md` (§5.5) gives project agents the rules
+of thumb for predicting a change.
 
 ---
 

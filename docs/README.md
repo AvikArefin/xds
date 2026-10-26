@@ -1,8 +1,8 @@
 # XDS documentation
 
 XDS is a local design editor for social-media graphics that agents can drive. Each slide
-stacks a **scene** (the products and their backdrop, rendered by Blender with automatic studio
-lighting), 2D **images** and drawn **ornaments**, and DOM **type**. A layout is written as relations (a
+stacks a **scene** (a Blender scene that Blender owns: the products, their set, lights and
+camera), 2D **images** and drawn **ornaments**, and DOM **type**. A layout is written as relations (a
 block pinned to the margin, stacked a gap under another, in a column that flows) that resolve to
 boxes, so one source renders in every format and a change of format reflows instead of breaking.
 The design rules run live in the editor and in the audit, and a finding's fix is a field write
@@ -15,14 +15,14 @@ PNG or PDF.
   routes, the CLI, the render path, and safety boundaries.
 - **[Data models](./data-models.md)**: `project.json` field by field, derived files, migration,
   and the in-memory state (the scene loop).
-- **[Lighting and backdrops](./lighting-and-backdrops.md)**: the scene renderer, the studio
-  lighting rig, auto-framing, and backdrops.
+- **[Scene](./scene.md)**: the slides' Blender scenes: the scene file, rendering and caching,
+  library and project models, device screens, and the migration from project.json's 3D.
 - **[Design rules](./design-rules.md)**: the numbers derived from a format, the audit, every rule,
   and deliberate exceptions.
 - **[Layouts](./layouts.md)**: slide layouts written in relations (no coordinates), the slot
   vocabulary, how `fill` / `replace` / `new` apply one, the shipped layouts, authoring.
-- **[Agent guide](./agent-guide.md)**: the file-and-CLI loop for agents, and bringing in 3D
-  models (e.g. from Blender).
+- **[Agent guide](./agent-guide.md)**: the file-and-CLI loop for agents, the scene commands, and
+  bringing in 3D models.
 - **[Human interaction](./human-interaction.md)**: the editor screen, modes, shortcuts and
   walkthroughs.
 - **[UI](./ui.md)**: Studio's shared building blocks (list rows, dropdowns, number fields,
@@ -50,26 +50,28 @@ The user-facing quickstart and CLI reference is the repository's root [`README.m
 | expression system | `brand.expression`: the few angles, skews, stroke widths, one extrusion direction, radii and ornament family a project draws from; the coherence rules check against it |
 | structured fix | a finding's `edits`: the fix as field writes (`{ nodeId, path, value }`), applied by `xds fix` or the editor's Fix button ([§6.1](./design-rules.md#61-applying-fixes)) |
 | snapshot | a copy of `project.json` and `screens/` under `.snapshots/`, taken by hand, before a big save and before a restore (`xds snapshot`, `xds restore`) |
-| scene | what Blender renders for a slide: its backdrop and its products, lit; one image under the 2D layers, cached by its **scene key** ([lighting and backdrops](./lighting-and-backdrops.md)) |
-| backdrop | what the products stand in front of: `solid` (a flat color) or `sweep` (a studio paper roll), part of the scene |
+| scene | a slide's Blender scene, named by the slide's `scene` in `scene.blend` (or the slide's own `blend`): its products, set, lights and camera. Rendered from its camera as one image under the 2D layers, cached by the .blend, its linked libraries, the scene name, the size and the screens ([scene](./scene.md)) |
+| `xds_screen` | the custom property on a Blender mesh that names the xds screen it shows |
 | attach | relate a block where it is: an edge knob dragged onto a block or a format line makes a stack, an align or a pin measured so nothing moves |
 | target | the source reflowed to another preset under `cache/targets/<preset>/`, rendered and exported without touching the source (`--format`) |
 | fluidity check | `xds reflow --check`: a target per orientation class, the text-only rules on each, a table of what breaks |
 | layout | a slide written in relations with slots instead of roles, shipped in `xds/library/layouts/`, applied with `xds layout apply` ([layouts](./layouts.md)) |
 | slot | what a layout node is for (`headline`, `subhead`, `cta`, `logo`, `subject`…); applying maps it to the project's role of that level |
 
-## Changes in v3 (schema 4)
+## Changes in v3 (schema 5)
 
 | Area | v2 | v3 |
 | --- | --- | --- |
-| 3D | three.js (React Three Fiber) in the browser, live | Blender: EEVEE previews while editing, Cycles finals, cached by scene key |
-| Background | a 2D ground layer of SVG designs behind a transparent 3D layer | the backdrop, part of the rendered scene (`solid`, `sweep`) |
+| 3D | three.js (React Three Fiber) in the browser, built from project.json | Blender owns it: `scene.blend`, one Blender scene per slide (`slide.scene`); EEVEE previews while editing, finals with the scene's own engine |
+| Background | a 2D ground layer of SVG designs behind a transparent 3D layer | the set, part of the Blender scene |
 | Layers | four, reorderable (`layerOrder`) | three, fixed: scene, images, type |
-| Light | image-based (Lightformers), a fake contact shadow, no self-shadowing | path-traced area lights; real shadows, self-shadowing and bounce |
-| Editing 3D | a transform gizmo | drag, turn and size on the canvas; previews follow |
+| Light | image-based (Lightformers), a fake contact shadow, no self-shadowing | the scene's own lights and world; real shadows, self-shadowing and bounce |
+| Editing 3D | a transform gizmo | in Blender (`xds scene open`, `xds scene run`); the editor lists the scenes and adds models |
+| Nodes | `render` nodes for the products, beside images and type | `image` and `type` only; the products are in the scene |
 | Audit | subject exposure, separation, saliency, busy backgrounds | text, images, spacing and composition; the product is judged by eye |
 | Relations | inspector dropdowns; `data.stack` or `layout.stack` | attach where it is (edge knobs, a pin diagram, relation chips); groups select as one; `layout.stack` only |
-| Models | `.glb`, `.gltf`, `.dae` | `.glb`, `.gltf` |
+| Models | `.glb`, `.gltf`, `.dae`, registered in project.json | `.glb`, `.gltf`, imported into the scene; library devices linked |
+| Migration | — | `xds migrate` builds `scene.blend` from the old lighting, backdrop, camera and render nodes, a scene per slide named after it, and drops those fields |
 
 ## Changes from v1
 

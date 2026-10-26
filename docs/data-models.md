@@ -22,8 +22,9 @@ no longer match the models.
 flowchart TB
   subgraph Source["Editable source (on disk)"]
     PJ["project.json<br/><b>Project</b>"]
+    BL["scene.blend · scenes/*.blend<br/>the slides' Blender scenes"]
     SC["screens/&lt;id&gt;/<br/>device screen pages"]
-    AS["assets/ · fonts/<br/>images, GLB models, font files"]
+    AS["assets/ · fonts/<br/>images, model files, font files"]
   end
 
   subgraph Derived["Derived (on disk, disposable)"]
@@ -39,24 +40,27 @@ flowchart TB
 
   PJ & SC & AS -->|"GET /api/project"| ST
   ST -->|"POST /api/scene (preview / final)"| SN
-  SN -->|"the picture + where each object landed"| ST
+  BL & SC -->|"Blender renders the slide's scene"| SN
+  SN -->|"the picture + SceneMeta"| ST
   ST -->|"PUT /api/project (Cmd/Ctrl+S)"| PJ
-  PJ & SC & AS -->|"Blender (scene) + Playwright (2D, type)"| RN
+  PJ & BL & SC & AS -->|"Blender (scene) + Playwright (2D, type)"| RN
   RN -->|"measure + rules"| AU
   RN -->|"export"| EX
 ```
 
-**Key idea:** `project.json`, `screens/`, `assets/` and `fonts/` are source. Everything else is a
-cache and can be deleted at any time: slide renders and the audit under the **source hash** (a
-SHA-256 over all of those files), and scene renders under their **scene key** (what Blender sees
-of a slide, `cache/scene/`). Two more folders hold copies of the source rather than derived data:
-`.snapshots/` (restorable copies of `project.json` and `screens/`, taken by hand and before a big
-save; `xds snapshot`, `xds restore`) and `cache/targets/<preset>/` (the source reflowed to another
-format, rebuilt on demand by `xds export --format`; see
+**Key idea:** `project.json`, the scene files (`*.blend` at the root and under `scenes/`),
+`screens/`, `assets/` and `fonts/` are source. Everything else is a cache and can be deleted at
+any time: slide renders and the audit under the **source hash** (a SHA-256 over all of those
+files), and scene renders under their **scene key** (what Blender renders for a slide,
+`cache/scene/`). Two more folders hold copies of the source rather than derived data:
+`.snapshots/` (restorable copies of `project.json`, `screens/` and the scene files, taken by hand
+and before a big save; `xds snapshot`, `xds restore`) and `cache/targets/<preset>/` (the source
+reflowed to another format, rebuilt on demand by `xds export --format`; see
 [design rules §1.4](./design-rules.md#14-xds-reflow)).
 
-A project directory may also contain a `sources/` folder (`.blend` files, original `.gltf`
-exports, reference images). The app ignores it: it is not validated, not hashed and never read.
+A project directory may also contain a `sources/` folder (scripts, other `.blend` files, original
+`.gltf` exports, reference images). The app ignores it: it is not validated, not hashed and never
+read.
 
 ---
 
@@ -67,7 +71,7 @@ were dropped or renamed (see §6).
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `schemaVersion` | `4` | integer; bumped by every migration step |
+| `schemaVersion` | `5` | integer; bumped by every migration step |
 | `id` | `string` | non-empty, `[a-z0-9-]+` |
 | `name` | `string` | non-empty |
 | `description` | `string` | default `""` |
@@ -75,23 +79,20 @@ were dropped or renamed (see §6).
 | `format` | `Format` | the deliverable size; the only canvas there is |
 | `brand` | `Brand` | color tokens + type roles |
 | `fonts` | `FontFile[]` | font files under `fonts/` |
-| `assets` | `Asset[]` | images and GLB models under `assets/` |
+| `assets` | `Asset[]` | images and SVGs under `assets/` |
 | `screens` | `Screen[]` | UI mockups shown on device screens (§2.10) |
-| `materials` | `Material[]` | for primitive 3D shapes only |
-| `objects` | `SceneObject[]` | the shared 3D catalog |
-| `backdrop` | `Backdrop` | what the scene stands in front of (§2.8a); each slide may override fields |
-| `lighting` | `Lighting?` | project default; each slide may override fields |
-| `render` | `RenderSettings?` | the final scene render's quality: `{ samples?: number /* 128 */; denoise?: boolean /* true */ }` |
+| `blend` | `string?` | the `.blend` holding the slides' scenes, e.g. `"scene.blend"` (§2.6) |
 | `rules` | `RuleOverrides?` | per-project changes to audit thresholds (see [design rules](./design-rules.md)) |
 | `master` | `Master?` | nodes every slide shows (§2.11) |
 | `slides` | `Slide[]` | min 1; **array order is slide order** |
 
 Removed in v2: `canvas` (merged into `format`), `publishTarget` (now `format`), `layout` tokens
 (now derived from `format`, see [design rules §1](./design-rules.md#1-numbers-derived-from-the-format)),
-`scene` link, and the separate `scene-data.json` (its `objects` and `materials` now live here, and
-lights and camera became `lighting` and `Slide.camera`). Removed in v4: the ground layer and its
-`designs/`, `layerOrder` (the order is fixed: the scene, images, type), `Lighting.shadow`
-(shadows are real) and `TypeData.stack` (it is `layout.stack`).
+`scene` link, and the separate `scene-data.json`. Removed in v4: the ground layer and its
+`designs/`, `layerOrder` (the order is fixed: the scene, images, type), `Lighting.shadow` and
+`TypeData.stack` (it is `layout.stack`). Removed in v5: everything 3D (`lighting`, `backdrop`,
+`render`, `materials`, `objects`, the `model` asset kind, `Slide.lighting`, `Slide.backdrop`,
+`Slide.camera` and render nodes). It lives in the scene file, which Blender owns (§2.6).
 
 ### 2.1 `Format`
 
@@ -142,22 +143,16 @@ must name a declared role.
 
 ```ts
 FontFile = { family: string; path: string; weight: number; italic?: boolean };   // xds:fonts/…, or under fonts/
-Asset    = { id: string; path: string; kind: "image" | "svg" | "model" };       // under assets/, or xds:…
+Asset    = { id: string; path: string; kind: "image" | "svg" };                 // under assets/, or xds:…
 ```
 
 Paths are project-relative, must not contain `..`, and must exist. The one exception is an asset
-path starting with `xds:` (`xds:models/iphone-17-pro/model.glb`,
-`xds:brands/cortextech/full-logomark.svg`): it names a file in the library that ships with xds,
-which projects reference instead of copying (see
-[agent guide §3.0](./agent-guide.md#30-library-models-devices-that-ship-with-xds) and
-[§2.1](./agent-guide.md#21-the-brand-logo)). A `model` asset is always a
-binary glTF 2.0 file (`.glb`), the one 3D format the scene renderer loads. `xds model add` accepts
-`.glb` and `.gltf` (with its `.bin` and textures), and converts the second to `.glb` on import (see
-[agent guide §3.3](./agent-guide.md#33-wiring-it-into-the-project)); Collada (`.dae`) is not
-accepted, since Blender 5 dropped it. The original file is kept in `sources/` for reference.
-Fonts are files on disk rather than a network stylesheet, so a headless render is deterministic
-and works offline. Like the device models, they live with xds, not in each
-project: `xds fonts fetch PROJECT FAMILY` downloads a Fontshare family once into the font library
+or font path starting with `xds:` (`xds:brands/cortextech/full-logomark.svg`): it names a file in
+the library that ships with xds, which projects reference instead of copying (see
+[agent guide §2.1](./agent-guide.md#21-the-brand-logo)). 3D models are not assets: they live in
+the scene file (§2.6). Fonts are files on disk rather than a network stylesheet, so a headless
+render is deterministic and works offline. Like the device models, they live with xds, not in
+each project: `xds fonts fetch PROJECT FAMILY` downloads a Fontshare family once into the font library
 (`xds/library/fonts/<Family>/`, not committed; re-fetched on demand) and registers its styles with
 `xds:fonts/<Family>/<file>` paths. Every later project that uses the family reuses the same files
 offline. `xds fonts library` lists what is there, and `xds fonts vendor PROJECT [FAMILY]` copies a
@@ -170,18 +165,18 @@ project's fonts into its own `fonts/` folder when it has to travel without xds. 
 {
   id: string;                        // unique
   name: string;
-  lighting?: Partial<Lighting>;      // overrides project.lighting field by field
-  backdrop?: Partial<Backdrop>;      // overrides project.backdrop field by field
-  camera?: Camera;                   // absent → auto-framed (see lighting doc)
-  nodes: Node[];                     // this slide's content, all layers
+  scene: string;                     // the Blender scene behind the slide, by name (§2.6)
+  blend?: string;                    // "scenes/<name>.blend": a scene file of its own; default project.blend
+  nodes: Node[];                     // this slide's 2D content: image and type nodes
   exceptions?: Exception[];          // waived slide-level (composition) rules, see design-rules §7
   groups?: Record<string, Group>;    // flow groups its nodes can join (§2.5b)
   master?: false | string[];         // leave the project's master nodes off (all, or these ids) (§2.11)
 }
 ```
 
-There is **no page color and no background node**: the backdrop (§2.8a) is part of the scene and
-paints every pixel behind it. A new slide copies the previous slide's backdrop override.
+There is **no page color and no background node**: the slide's scene paints every pixel behind
+the 2D layers. A new slide shows the same scene (and `blend`) as the slide it follows, until it
+gets its own.
 
 Nodes are **nested under their slide**. Within one layer, array order is z-order (later is in
 front); the layers always stack scene → images → type. No ordering rule spans layers, so
@@ -189,7 +184,9 @@ appending a node anywhere in `nodes` is always valid.
 
 ### 2.5 `Node`: the editable unit
 
-A node is a discriminated union on `layer`.
+A node is a discriminated union on `layer`, and every node is 2D: `image` or `type`. The `Layer`
+type still has `render`, which names the scene layer (the editor's Scene mode, `showLayers`), but
+no node has it.
 
 ```ts
 // Shared by the 2D layers
@@ -207,28 +204,7 @@ ImageNode  = { id; name; layer: "image";  box: Box; hidden?: boolean; exceptions
 
 TypeNode   = { id; name; layer: "type";   box: Box; hidden?: boolean; exceptions?: Exception[];
                data: TypeData };
-
-RenderNode = { id; name; layer: "render"; hidden?: boolean; exceptions?: Exception[];
-               data: RenderData };
-
-RenderData = {
-  object: string;                           // → SceneObject.id
-  pose?: Pose;                              // whole-object placement on this slide
-  place?: { x: number; y: number; height: number };  // canvas %: put this object there (§2.9); default 50, 55, 40
-  parts?: Record<string, PartPose>;         // articulation, keyed by glTF node name (agent-only, see below)
-  animation?: { clip: string; time: number };   // freeze a glTF animation clip at `time` seconds
-  screens?: Record<string, string>;         // screen mesh name → Screen.id (§2.10)
-};
-
-PartPose = {
-  rotate?: [x, y, z];      // degrees, added to the part's rest rotation, about its own pivot
-  move?: [x, y, z];        // meters, added to the part's rest position, in its parent's space
-  hidden?: boolean;
-};
 ```
-
-A render node has **no 2D box**: the scene always covers the whole slide, and the object's
-screen position comes from its pose and the camera (or its `place`).
 
 **Image data**: `asset` must name an asset of kind `image` or `svg` (`UNKNOWN_ASSET`).
 
@@ -259,24 +235,6 @@ the browser rather than recomputing it): node override → `brand.typography[rol
 level's band default for this format (`xds/formats.py`). The size has one more step, a factor:
 `data.size` → `data.scale` × the role's size → `role.size` → `role.scale` × the band default →
 the band default (`effectiveSize` in `@xds/editor-core`).
-
-**Render data**: `object` names a `SceneObject`; `pose` overrides the catalog pose on this slide
-only. To hide an object on one slide, set `hidden` on its render node. To leave it out of a
-slide, have no render node for it there.
-
-**Parts are agent-only.** A multi-part model (a robot arm, a laptop lid, a watch crown) has named
-nodes in its glTF hierarchy. `parts` rotates or offsets them *relative to their rest pose*, so
-`{ "Lid": { "rotate": [-110, 0, 0] } }` reads as "open the lid 110°". The editor treats every model
-as **one rigid object**: clicking any part selects the whole object, the gizmo moves, rotates and
-scales the whole object only, and no control in the editor edits `parts` or `animation`. Saving
-from the editor writes back the agent's `parts` exactly as loaded. The articulation is visible in
-the editor but can only be changed by editing the file.
-
-The gate checks that every `parts` key names a node in the GLB (`UNKNOWN_PART`), and that each
-`animation.clip` exists and its `time` is within the clip's duration (`UNKNOWN_CLIP`). If the
-model declares joint limits (glTF `extras.xds.limits` on a node, which Blender exports from custom
-properties), it also checks them (`PART_OUT_OF_RANGE`). `xds model inspect` lists the parts, their
-limits and the clips, so an agent knows what can move.
 
 ### 2.5a `Layout`: relations that resolve to a box
 
@@ -410,87 +368,35 @@ skews, stroke widths, one extrusion direction, radii and ornament family it draw
 coherence rules in [design rules §8](./design-rules.md#8-expression-and-coherence) check every
 treatment and ornament against it.
 
-### 2.6 `Pose`
+### 2.6 The scene file: `blend` and `Slide.scene`
 
 ```ts
-{ position: [x, y, z]; rotation: [x, y, z]; scale: [x, y, z] }   // meters, Euler degrees XYZ, non-zero scale
+project.blend?: string;   // "scene.blend": a project-relative .blend
+Slide.scene: string;      // a Blender scene in that file, by name (usually the slide's id)
+Slide.blend?: string;     // "scenes/<name>.blend": the slide's own file instead of the project's
 ```
 
-This is the one 3D transform vocabulary. Y is up, the floor is `y = 0`, and +Z faces the
-default camera (the glTF convention; the scene renderer converts to Blender's Z-up space).
+The `.blend` holds one Blender scene per slide, and **Blender owns everything in it**: the
+products and their poses, the set (floor, wall, sweep, world color), the lights, the world, the
+camera and the render settings (engine, samples, color management). project.json describes none
+of it. xds renders the scene camera's view at the format's size: previews in EEVEE, finals with
+the scene's own engine and settings ([scene](./scene.md)). Only `*.blend` files at the project
+root and under `scenes/` are source; Blender's `.blend1` backups are not.
 
-### 2.7 `SceneObject` and `Material`
+Models live in the scene file too. A library device model (`xds/library/models/<id>/`:
+`model.glb`, `model.json`, and `model.blend`, built from the GLB on demand and not committed) is
+**linked** into a scene with a library override, never copied. A project's own model file
+(`.glb`, or `.gltf` converted to `.glb`; Collada is not accepted) is checked, kept at
+`assets/models/<id>.glb` and imported into the `.blend` (`xds scene add-model`).
 
-```ts
-SceneObject = {
-  id: string; name: string;
-  kind: "model" | "box" | "sphere" | "cylinder" | "torus" | "plane";
-  asset?: string;                                  // required for "model": → Asset kind "model"
-  params?: Record<string, number>;                 // primitive dimensions (e.g. radius, height)
-  material?: string;                               // primitives only; a model brings its own
-  pose: Pose;                                      // the default placement
-};
+The gate checks the paths (`SCENE_FILE`: not a `.blend`; `PATH_ESCAPE`; `MISSING_FILE`;
+`NO_SCENE_FILE`: a slide with no `blend` when the project has none). From what Blender last
+reported about the file (`cache/scene/info-*.json`, §5; the gate never starts Blender) it also
+reports `UNKNOWN_SCENE` (the file has no scene of that name) and `UNKNOWN_SCREEN` (a mesh's
+`xds_screen` names no project screen, §2.10); a file never described yet is checked by the render.
 
-Material = { id: string; name: string; color: string /* "#rrggbb" */; metalness: number; roughness: number };  // 0..1
-```
-
-Models are expected to follow the [model conventions](./agent-guide.md#3-bringing-in-a-3d-model):
-meters, Y-up, origin at the bottom center. The app never rescales a model. Lighting and the
-auto-camera adapt to its bounds instead. Primitives are built by the renderer with the same
-convention (standing on their origin); a material is a Principled BSDF with the color, metalness
-and roughness.
-
-### 2.8 `Lighting`
-
-```ts
-{
-  look: "softbox" | "contrast" | "rim" | "bright";   // default "softbox"
-  angle: number;        // 0..360, key light yaw around the subject; default 35
-  elevation: number;    // 0..80 degrees above the horizon; default 30
-  brightness: number;   // -1..+1 stops; default 0
-  tint?: string;        // brand color token for colored reflections; default neutral
-}
-```
-
-The complete description of a slide's light is these five fields. There are no light lists to
-edit and no stored derived rig; shadows come from the rig itself. [Lighting and
-backdrops](./lighting-and-backdrops.md) explains how the rig is built from them.
-
-### 2.8a `Backdrop`
-
-```ts
-{
-  kind: "solid" | "sweep";   // default "solid"
-  color: string;             // a brand token or "#rrggbb": the flat color, or a sweep's wall
-  floor?: string;            // sweep: the floor's color; default the wall's
-  shadow?: boolean;          // solid: the products' shadows on it; default true
-}
-```
-
-What the scene stands in front of, rendered with it ([lighting and
-backdrops §4](./lighting-and-backdrops.md#4-backdrops)). `project.backdrop` is required;
-`Slide.backdrop` overrides it field by field. The gate reports `UNKNOWN_COLOR` for a color that
-is neither a token nor a hex.
-
-### 2.9 `Camera`
-
-```ts
-Camera =
-  | { mode: "frame";              // default: place the subject, let the camera follow
-      x: number; y: number;       // subject center, percent of canvas; default 50, 55
-      height: number;             // subject height, percent of canvas height; default 55
-      yaw?: number; pitch?: number;  // view direction in degrees; default 25, 12
-      fov?: number }              // vertical degrees; default 30
-  | { mode: "free"; position: [x, y, z]; target: [x, y, z]; fov: number };
-```
-
-The camera is per slide. When absent, the slide uses `frame` with every default, which centers
-the product in the frame. See [lighting and backdrops §3](./lighting-and-backdrops.md#3-framing-the-auto-camera).
-
-A render node with `place` is left out of that framing: after the camera is set, the object is
-scaled and moved so its projected bounds are centered at (`x`, `y`)% with a height of `height`% of
-the canvas ([lighting and backdrops §3](./lighting-and-backdrops.md#3-framing-the-auto-camera)). Its pose's
-rotation still applies; its position and scale are replaced.
+§2.7 to §2.9 (pose, objects and materials, lighting and backdrop, camera) described v4's 3D in
+project.json and are gone with it; §2.10 and §2.11 keep their numbers.
 
 ### 2.10 `Screen`: UI shown on a device
 
@@ -507,20 +413,19 @@ Screen = {
 ```
 
 A **landscape** screen (`xds screen add … --landscape [left|right]`) is a page designed sideways
-(874 × 402 for the iPhone 17 Pro) for a device turned on its side: `landscape-left` has the device's
-top on the left (pose rotation z = +90), `landscape-right` on the right (z = −90). The texture is
-turned 90° onto the portrait screen mesh, the aspect check compares the swapped size, and the page
-gets `data-orientation="landscape"` on `<html>`.
+(874 × 402 for the iPhone 17 Pro) for a device turned on its side in its Blender scene:
+`landscape-left` has the device's top on the left, `landscape-right` on the right. The worker turns
+the texture 90° onto the portrait screen mesh so it reads upright, the aspect check compares the
+swapped size, and the page gets `data-orientation="landscape"` on `<html>`.
 
 A screen is a UI mockup that is applied as a texture to a device model's screen mesh. The page is
 rendered to PNG by the headless browser at `width × height × scale` (`cache/screens/`, keyed by the
-screen's own files and the project's fonts). In the scene it is drawn as **emission**, through the
-inverse of the view transform, so UI colors come out as designed while the device body is lit by
-the studio rig ([lighting and backdrops §2.3](./lighting-and-backdrops.md#23-what-to-expect)). The
-device's own glass mesh, if any, stays on top to give real reflections.
-
-A render node connects them: `"screens": { "Screen": "app-home" }` puts screen `app-home` on the
-model's mesh named `Screen`. One model can have several screens (`"Screen"`, `"CoverScreen"`), and
+screen's own files and the project's fonts). A mesh shows it when its Blender object has the
+custom property `xds_screen` set to the screen's id (`xds scene add-model … --screen ID` sets
+it; `xds scene list` names each scene's screen meshes). The worker paints the page on that mesh
+as **emission**, through the inverse of the scene's view transform (Standard, or Khronos PBR
+Neutral's tone curve inverted) with the exposure undone, so UI colors come out as designed while
+the device body is lit by the scene ([scene](./scene.md)). Each slide's scene sets its own, so
 two slides can show different screens on the same device. See the
 [agent guide §4](./agent-guide.md#4-device-screens) for building one.
 
@@ -536,7 +441,7 @@ change to the master. A slide leaves them off with `master: false` or lists the 
 Their ids are project-unique like any node's; `effective_nodes(slide)` (Python) and
 `effectiveNodes(project, slide)` (editor-core) give what a slide draws, and the gate, the audit
 and the measurement read that. A master node's relations may only name other master nodes;
-a slide node's only slide nodes. 3D nodes stay per slide.
+a slide node's only slide nodes.
 
 ---
 
@@ -548,47 +453,37 @@ erDiagram
   PROJECT ||--|| BRAND : has
   PROJECT ||--o{ FONT_FILE : references
   PROJECT ||--o{ ASSET : references
-  PROJECT ||--o{ MATERIAL : contains
-  PROJECT ||--o{ SCENE_OBJECT : "3D catalog"
-  PROJECT ||--o| LIGHTING : "default"
-  PROJECT ||--|| BACKDROP : "default"
+  PROJECT ||--o{ SCREEN : contains
+  PROJECT ||--o| BLEND_FILE : "blend"
   PROJECT ||--|{ SLIDE : "ordered"
 
   BRAND ||--|{ COLOR_TOKEN : contains
   BRAND ||--o{ TYPE_ROLE : contains
   TYPE_ROLE }o--|| FONT_FILE : "font"
 
-  SLIDE ||--o| LIGHTING : "override"
-  SLIDE ||--o| BACKDROP : "override"
-  SLIDE ||--o| CAMERA : "override"
+  SLIDE }o--o| BLEND_FILE : "blend (its own)"
+  SLIDE }o--|| BLENDER_SCENE : "scene (by name)"
   SLIDE ||--o{ NODE : "nodes[]"
+
+  BLEND_FILE ||--|{ BLENDER_SCENE : holds
+  BLENDER_SCENE }o--o{ SCREEN : "meshes' xds_screen"
 
   NODE ||--o| IMAGE_DATA : "layer=image"
   NODE ||--o| TYPE_DATA : "layer=type"
-  NODE ||--o| RENDER_DATA : "layer=render"
   NODE ||--o{ EXCEPTION : "waived rules"
 
   IMAGE_DATA }o--|| ASSET : "asset (image|svg)"
   TYPE_DATA }o--|| TYPE_ROLE : "role"
-  RENDER_DATA }o--|| SCENE_OBJECT : "object"
-  RENDER_DATA ||--o| POSE : "per-slide pose"
-
-  RENDER_DATA ||--o{ PART_POSE : "parts (agent-only)"
-  RENDER_DATA }o--o{ SCREEN : "screens"
-  PROJECT ||--o{ SCREEN : contains
-  SCENE_OBJECT ||--|| POSE : "default pose"
-  SCENE_OBJECT }o--o| ASSET : "asset (model)"
-  SCENE_OBJECT }o--o| MATERIAL : "material"
 ```
 
 ---
 
 ## 4. Designs (removed)
 
-v3 drew backgrounds from SVG designs in `designs/`. v4 has none: the backdrop is part of the
-rendered scene (§2.8a). `xds migrate` carries each slide's plain background color over (a
-`solid` or a `sweep`), removes every pattern background outright, and keeps the design files in
-its backup.
+v3 drew backgrounds from SVG designs in `designs/`. Since v4 there are none: the background is
+part of the rendered scene (§2.6). `xds migrate` carries each slide's plain background color over
+into its scene (v4's backdrop, which v5 builds into the `.blend`), removes every pattern
+background outright, and keeps the design files in its backup.
 
 ---
 
@@ -601,8 +496,9 @@ key, a screen's own files), so they survive edits elsewhere.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
-| `cache/scene/<key>.png` | the scene renderer (Blender) | a slide's scene: backdrop and products, at `format` size (a preview smaller); transparent behind products on a `solid` backdrop |
-| `cache/scene/<key>.json` | the scene renderer | `SceneMeta`: engine, seconds, the camera, each render node's canvas bounds and hull, the floor line |
+| `cache/scene/<key>.png` | the scene renderer (Blender) | a slide's scene: its camera's view at `format` size (a preview smaller); transparent where the scene's film is |
+| `cache/scene/<key>.json` | the scene renderer | `SceneMeta`: `{ width, height, scene, engine, scale, seconds, transparent, screens: { object: screen id }, warnings }` |
+| `cache/scene/info-<file>-<renderer>.json` | the scene renderer (`describe`) | what a `.blend` holds: its scenes (camera, engine, screen meshes), the libraries it links, missing files; keyed by the file's content and the renderer's code, read by the gate |
 | `cache/screens/<screenId>-<key>.png` | `xds screen render`, the scene | a screen rendered at `width × height × scale`, used as a texture |
 | `cache/<hash>/slides/<n>-<slideId>.png` | `xds render` / audit / export | the final composite at `format` size |
 | `cache/<hash>/contact-sheet.png` | `xds render` | all slides on one sheet (for a quick look by a person or a multimodal agent) |
@@ -615,8 +511,8 @@ key, a screen's own files), so they survive edits elsewhere.
 | `export/<stamp>/<projectId>.pdf` | `xds export --pdf` | instead of the PNGs: every slide in order, one page each at the slide's pixel size (a LinkedIn carousel document) |
 | `export/<stamp>/export.json` | `xds export` | `{ sourceHash, format, files[] (the PNGs, or the PDF), audit: {errors, warnings}, forced, sourceFormat? }` |
 | `export/<stamp>-<preset>/` | `xds export --format PRESET` | the deck exported as a target: the source reflowed to that preset; `sourceFormat` names the source's format |
-| `cache/targets/<preset>/` | `xds render` / `audit` / `export` `--format` | a target project: the reflowed `project.json`, `target.json`, and the source's `screens/`, `assets/` and `fonts/` mirrored by hard link; rebuilt when the source changes |
-| `.snapshots/<stamp>[-label]/` | `xds snapshot`, a big save, `xds restore` | a copy of `project.json` and `screens/` with a `snapshot.json` record (not derived: the source as it was; an older one may hold `designs/` too, restored with it) |
+| `cache/targets/<preset>/` | `xds render` / `audit` / `export` `--format` | a target project: the reflowed `project.json`, `target.json`, and the source's `screens/`, `assets/`, `fonts/` and scene files mirrored by hard link; rebuilt when the source changes |
+| `.snapshots/<stamp>[-label]/` | `xds snapshot`, a big save, `xds restore` | a copy of `project.json` and `screens/`, the scene files it holds (`scenes.json`; each version stored once in `.snapshots/blobs/<hash>.blend`), and a `snapshot.json` record (not derived: the source as it was; an older one may hold `designs/` too, restored with it) |
 
 `xds clean PROJECT` deletes `cache/`. Snapshots are kept until deleted (the twenty newest
 automatic ones; labelled ones for good).
@@ -637,7 +533,7 @@ automatic ones; labelled ones for good).
     contentHeight?: number;                       // the laid-out text's height, px (box.h must hold it)
     inkPolygon?: [number, number][];              // treated or rotated text: the ink's corners on the canvas
     treated?: boolean;                            //   (after treatments, skew and rotation); masked by this ∩ alpha
-  }[];                                            // render nodes: their canvas bounds from the scene meta
+  }[];                                            // image and type nodes only
   layers: { image: string; type: string };        // the 2D layers' alpha masks, PNG paths, for masking checks
   backgroundOnly: string;                         // composite without the type layer, for contrast sampling
 }
@@ -645,10 +541,9 @@ Rect = { x: number; y: number; w: number; h: number };
 ```
 
 The browser lays out the text, so the browser measures it. The audit never estimates text
-geometry in Python. Where each product landed comes from the scene renderer's meta, the same
-numbers the editor picks objects with. `xds measure` asks the same page for a text-only
-`SlideMeasure` (`/render?slide=<id>&layers=type`: only the type layer is mounted, so no scene,
-`layers` or `backgroundOnly`) and is not cached.
+geometry in Python. The scene has no nodes here: the audit sees it only as pixels. `xds measure`
+asks the same page for a text-only `SlideMeasure` (`/render?slide=<id>&layers=type`: only the
+type layer is mounted, so no scene, `layers` or `backgroundOnly`) and is not cached.
 
 ---
 
@@ -686,6 +581,17 @@ numbers the editor picks objects with. `xds measure` asks the same page for a te
    (`shadow: "none"` becomes `backdrop.shadow: false`), `data.stack` moves to `layout.stack`, and
    `designs/` moves into the backup. A project with no plain background at all is left unwritten
    (`MIGRATION_UNRESOLVED`): a pattern's color is never taken for the backdrop.
+   **v4 → v5** (`m0005_blender_owns_the_scene.py`): Blender owns the scene. The step asks the
+   runner to build `scene.blend` from the v4 settings (`report.blend`; `migrate/v4scene.py` runs
+   v4's own scene builder, kept in `xds/blender/legacy/` for this alone): one Blender scene per
+   slide, named after the slide id, with readable object names (`Key light`, `Backdrop`,
+   `Shadow catcher`, `Camera`), a library model linked, a project model imported, and
+   `xds_screen` on each screen mesh that showed a page. It then sets `blend: "scene.blend"` and
+   each slide's `scene`, and drops `lighting`, `backdrop`, `render`, `materials`, `objects`, each
+   slide's `lighting`, `backdrop` and `camera`, the render nodes (slides and master), the model
+   assets (their files stay in `assets/`), the relations anchored to a render node and the flow
+   groups that leaves empty. If Blender fails, nothing is written (`MIGRATION_UNRESOLVED`); a
+   `scene.blend` already there goes into the backup, and `--dry-run` builds nothing.
 2. **Conform pass** (`xds/migrate/conform.py`), which runs after every migration and also on its own
    (`xds migrate --conform`). It walks the document against the current models and, to the best
    of its ability:
@@ -716,8 +622,8 @@ A zustand store with the `zundo` middleware for undo and redo, split into slices
 
 | Slice | Holds |
 | --- | --- |
-| `document` | `project`, `baseHash` (hash of the last loaded/saved file), `dirty` |
-| `selection` | `mode`, `activeSlideId`, `selectedIds: string[]` (multi-select, within one layer), `transformMode` (what dragging a 3D object does: move, turn, size), `clipboard` (copied nodes of one layer, or a copied slide; editor-only, cleared when another project opens) |
+| `document` | `project`, `hash` (the source hash), `fileHash` (project.json's, sent as a save's `baseHash`), `sceneHash` (the scene files and screen pages, dataflow §8), `sceneFiles` (what `GET /api/scenes` reports), `dirty` |
+| `selection` | `mode`, `activeSlideId`, `selectedIds: string[]` (multi-select, within one layer), `gesturing` (a drag is running), `clipboard` (copied nodes of one layer, or a copied slide; editor-only, cleared when another project opens) |
 | `scenes` | per slide: the newest scene picture (URL, `SceneMeta`, quality, and the scene signature it was rendered for), what is rendering, the final's progress, an error (`store/scene.ts`; never saved, not in undo) |
 | `view` | `zoom`, `snap`, `showGuides`, `hiddenLayers` (layers switched off on the canvas while editing; never saved), `inspectorTab`, `commandPaletteOpen` |
 | `audit` | the latest `AuditReport`, `auditing`, `liveFindings` (the live rules' preview for the active slide, design-rules §2.1; never saved, not in undo) |
@@ -737,13 +643,15 @@ truth, and an outside change simply reloads.
 ### 7.2 The scene loop
 
 There is no 3D engine in the editor. `store/scene.ts` watches the document: when the active
-slide's **scene signature** changes (everything the scene depends on: the format size, its
-backdrop and light, its camera, its visible render nodes and the objects, assets, materials and
-screens they use), it asks `POST /api/scene` for an EEVEE preview at once (one request in flight,
-always for the newest state) and, once the document has been still for 450 ms and no gesture is
-running, for the Cycles final. Each answer is kept per slide and shown at once; a preview never
-replaces the final of the same state. Text and 2D edits change no signature and ask for nothing.
+slide's **scene signature** changes (everything the scene depends on: the format size, the
+slide's `blend` and `scene`, `project.screens`, and `sceneHash`), it asks `POST /api/scene` for
+an EEVEE preview at once (one request in flight, always for the newest state) and, once the
+document has been still for 450 ms and no gesture is running, for the final with the scene's own
+engine. Each answer is kept per slide and shown at once; a preview never replaces the final of
+the same state. Text and 2D edits change no signature and ask for nothing.
 
-A completed gesture writes the numbers it changed (`camera`, `place`, `pose.rotation`,
-`lighting`) as one undo step; picking and outlines read the hulls in the latest picture's
-`SceneMeta`. Selection and hover are never serialized.
+The editor has no 3D controls: it names a slide's scene (the Scene inspector's picker), asks the
+server to copy a scene ("New scene for this slide") or add a model, and starts Blender on it. A save in Blender changes `sceneHash` but not
+`fileHash`, so the editor keeps its document, takes the new hash, and the loop re-renders
+([dataflow §2](./dataflow.md#2-input-an-agent-editing-files)). Selection and hover are never
+serialized.

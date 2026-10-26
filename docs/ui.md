@@ -41,11 +41,14 @@ The UI is dense and dark on purpose: the slide is the only bright thing on scree
 | `.field-grid` | two controls side by side (e.g. Weight and Size) |
 | `.panel-head` | a side panel's title row: uppercase title left, a muted count or action right |
 | `.panel-actions` | several actions on the right of a `.panel-head`, kept together |
-| `.panel-foot` | the side panel's bottom actions (e.g. **+ Add model…**) |
+| `.panel-sub` | a muted uppercase sub-heading inside a side panel's list (a scene file's path in **Scenes**) |
+| `.panel-foot` | the side panel's bottom actions (e.g. **Add model to this scene…**), with an optional muted note under them |
+| `.hint-row` | a row with its items spread apart: a hint and a button, or two small buttons (the Scene inspector's **Open in Blender** and **New scene for this slide**) |
+| `.readonly-list` + `.ro-key` | key → value lines shown, not edited, here (the Scene inspector's **Screens**: mesh → screen id, with an **Open page** `.link-btn`); an unknown value uses `.sev-error` |
 
 ## 3. List rows: `ListRow`
 
-Every side-panel list (Layers, the Text / 2D node lists, the Scene objects) is made of
+Every side-panel list (Layers, the Text / 2D node lists, the **Scenes** list) is made of
 `ListRow`s, so they all look and behave the same:
 
 ```text
@@ -67,6 +70,9 @@ Every side-panel list (Layers, the Text / 2D node lists, the Scene objects) is m
   something (its tooltip lists the relations as sentences), and `nested` for a flow group's
   member. A group's own row (`className="group-row"`) has a fold button, the direction icon, the
   member count, and **Ungroup**; clicking it selects every member.
+- In **Scenes** a row is a Blender scene: selected when the active slide shows it, its `actions`
+  slot holds muted text (the slides using it) instead of buttons, and a click shows it on the
+  active slide (only for a scene of the slide's own file).
 
 ## 4. Buttons
 
@@ -74,9 +80,9 @@ Every side-panel list (Layers, the Text / 2D node lists, the Scene objects) is m
 | --- | --- |
 | `.btn` (`.small`, `.primary`, `.danger`, `.ghost`, `.block`) | text buttons; one `.primary` per area at most |
 | `IconButton` | a 24 px square icon button with a `title` (also its accessible name); `active` for a toggled-on state |
-| `Segmented` | a few mutually exclusive options shown at once (Fit, Align, a backdrop's kind, the Scene tools) |
-| `Menu` + `MenuItem` | an action menu from a trigger button (**+ Add model…**); `.menu-label` and `.menu-sep` group items |
-| `.link-btn` | an inline text action in a header (rare) |
+| `Segmented` | a few mutually exclusive options shown at once (Fit, Align, Wrap, a group's direction) |
+| `Menu` + `MenuItem` | an action menu from a trigger button (**Add model to this scene…**); `.menu-label` and `.menu-sep` group items, `.menu-note` is a muted line (*Loading…*) |
+| `.link-btn` | an inline text action in a header (**Reload** in Scenes) or a read-only line (**Open page**) |
 
 Icons come from `components/Icon.tsx` (Lucide). Add a name there; don't inline SVGs.
 
@@ -129,8 +135,6 @@ One component for every pick-one-of-many, including brand colors (`ColorTokenSel
 
 | Component | Use |
 | --- | --- |
-| `LightingControls` | a slide's or the project's light: look thumbnails, the angle dial, elevation, brightness, tint; overridden fields marked |
-| `BackdropControls` | a backdrop: kind (`Segmented`), the color (a `Select` of brand colors, plus a `#rrggbb` already in the file), a sweep's floor, a solid's shadow |
 | The pin diagram (`LayoutInspector`) | a box with four edge bars and two center bars; a click pins that edge to its nearest format line where it is (or unpins it); pinned bars are `--accent` |
 | A relation row (`LayoutInspector`) | an icon, the relation as a sentence, its line (pins), its gap or offset (a `NumberField` in u), and an unlink `IconButton` |
 
@@ -140,16 +144,18 @@ One component for every pick-one-of-many, including brand colors (`ColorTokenSel
 | --- | --- |
 | `.knob` (Overlay2D) | the four connector knobs just outside a selected block's edges; dragging one draws a dashed wire, highlights the target (a block, or a format line in `--ok`) and labels the relation it makes |
 | `.rel-chip` (RelationsOverlay) | a small pill on each relation line of the selected block: its gap, line or edge, and a × that detaches it; stops pointer events from reaching the canvas |
-| `.scene-outlines` (Overlay3D) | an object's convex hull from the scene meta: thin on hover, `--accent` when selected, dashed with a faint fill (the *ghost*) while a drag waits for its preview |
-| `.scene-status` | the scene picture's state at the canvas's bottom-left: quiet when final, amber-bordered when the picture is older than the document, a progress bar while Cycles samples |
+| `.scene-status` (SceneStatus) | the scene picture's state at the canvas's bottom-left: quiet when final, amber-bordered when the picture is older than the document, a progress bar while the final renders, `--error` with the message |
+| `.stage-hint` (EditableStage) | a quiet note floating at the canvas's bottom-right, above the zoom; in Scene it says the scene is Blender's. No pointer events |
+
+There is no 3D overlay: the canvas never picks, outlines or drags anything in the scene.
 
 ---
 
 ## 6. Conventions
 
-- **Edits are undoable, one step per gesture.** A drag (scrub, a canvas move, a Scene drag) is
-  one undo step: wrap it in `beginGesture()` / `endGesture()`. A typed value is one step on commit.
-  A gesture also tells the scene loop to keep to previews until it ends.
+- **Edits are undoable, one step per gesture.** A drag (a scrub, a canvas move) is one undo
+  step: wrap it in `beginGesture()` / `endGesture()`. A typed value is one step on commit. A
+  gesture also tells the scene loop to keep to previews until it ends.
 - **View settings are not saved.** Zoom, guides, audit regions, snap, hidden layers and locks live in the store,
   outside undo, and never reach `project.json`. Say so in the control's `title`.
 - **Read-only** (a project with structural errors) disables every editing control: pass
@@ -163,5 +169,11 @@ One component for every pick-one-of-many, including brand colors (`ColorTokenSel
   layout sizes snaps back. Attaching goes through `attach(id, relation)` with a relation measured
   where the block is (`pinHere`, `stackHere`, `alignHere`), detaching through `detach(id,
   relation)`, which leaves the box.
+- **The scene is Blender's.** The editor's only scene edit is which scene a slide shows
+  (`setSlideScene`, an undoable `slide.scene` write). A change to a `.blend` is made on the
+  server and is not an undo step: adding a model goes through `serverCommand`
+  (`components/commands.ts`: save, run, reload), and `newSceneForSlide` copies the scene, then
+  sets `slide.scene`. Blender's own saves come back through the file watcher
+  ([scene §3](./scene.md#3-the-editor-and-blender-saves)).
 - **Every UI change updates [human interaction](./human-interaction.md)** (where it is on screen) and,
   for a new or changed building block, this page (how it is built).
