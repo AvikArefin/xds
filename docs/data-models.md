@@ -586,8 +586,9 @@ erDiagram
 ## 4. Designs (removed)
 
 v3 drew backgrounds from SVG designs in `designs/`. v4 has none: the backdrop is part of the
-rendered scene (§2.8a). `xds migrate` carries each slide's background color over and keeps the
-design files in its backup.
+rendered scene (§2.8a). `xds migrate` carries each slide's plain background color over (a
+`solid` or a `sweep`), removes every pattern background outright, and keeps the design files in
+its backup.
 
 ---
 
@@ -672,16 +673,19 @@ numbers the editor picks objects with. `xds measure` asks the same page for a te
    **v2 → v3** (`m0003_ground_paints_canvas.py`) removes `Slide.background`: a slide whose ground
    already covers the canvas drops it (it was never visible); any other slide gets a `solid`
    ground node in that color at the back, so it looks exactly as before.
-   **v3 → v4** (`m0004_scene_paints_backdrop.py`): the scene renderer draws the backdrop. Each
-   slide's background (its back full-canvas ground node, else the master's) becomes its backdrop:
-   the design's color param named like a wall or base (`wall`, `base…`, `bg`, `background…`,
-   `sky…`, `ash…`, `color`), else its first color param, with the node's value over the default;
-   the `sweep` and `spotlight` starters become a `sweep`, the rest `solid`. The most common becomes
-   `project.backdrop`, the others slide overrides, and the report names every slide whose
-   designed background (a pattern, a glow) became plain. Ground nodes go (and relations to them,
-   and groups left empty), `layerOrder` and `lighting.shadow` go (`shadow: "none"` becomes
-   `backdrop.shadow: false`), `data.stack` moves to `layout.stack`, and `designs/` moves into the
-   backup. A project with no background color at all is left unwritten (`MIGRATION_UNRESOLVED`).
+   **v3 → v4** (`m0004_scene_paints_backdrop.py`): the scene renderer draws the backdrop. Pattern
+   backgrounds (any design but the plain starters `solid`, `grain-solid`, `sweep`, `spotlight`)
+   are removed outright, colors included; a slide that showed only a pattern takes
+   `project.backdrop`, and the report names each slide and the pattern it lost. Each slide's
+   plain background (its back full-canvas plain ground node, else the master's) becomes its
+   backdrop: the design's color param named like a wall or base (`wall`, `base…`, `bg`,
+   `background…`, `sky…`, `ash…`, `color`), else its first color param, with the node's value
+   over the default; `sweep` and `spotlight` become a `sweep`, `solid` and `grain-solid` a
+   `solid`. The most common becomes `project.backdrop`, the others slide overrides. Ground nodes
+   go (and relations to them, and groups left empty), `layerOrder` and `lighting.shadow` go
+   (`shadow: "none"` becomes `backdrop.shadow: false`), `data.stack` moves to `layout.stack`, and
+   `designs/` moves into the backup. A project with no plain background at all is left unwritten
+   (`MIGRATION_UNRESOLVED`): a pattern's color is never taken for the backdrop.
 2. **Conform pass** (`xds/migrate/conform.py`), which runs after every migration and also on its own
    (`xds migrate --conform`). It walks the document against the current models and, to the best
    of its ability:

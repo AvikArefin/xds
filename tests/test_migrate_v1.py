@@ -115,7 +115,7 @@ def test_v1_migrates_to_a_valid_project(v1, fetched):
     # carry over, so it shows the project's backdrop, and the report says so
     assert p.backdrop.kind == "solid" and p.backdrop.color == "night" and p.slides[0].backdrop is None
     assert all(n.layer != "ground" for s in p.slides for n in s.nodes)
-    assert any("no color found in design 'haze'" in n for n in rep["notes"])
+    assert any(n.startswith("pattern backgrounds removed") and "(haze)" in n for n in rep["notes"])
     assert not (v1 / "designs").exists()
 
 

@@ -51,8 +51,12 @@ def test_backgrounds_become_backdrops(blank):
     v3(blank, [
         {"id": "a", "nodes": [ground("a-bg", "solid", {"color": "night"}), text("t1")]},
         {"id": "b", "nodes": [ground("b-bg", "solid", {"color": "night"})]},
-        {"id": "c", "nodes": [ground("c-bg", "stage", {"glow": "paper"})]},       # base default: moss
+        {"id": "c", "nodes": [ground("c-bg", "stage", {"glow": "paper"})]},       # a pattern, nothing else
         {"id": "d", "nodes": [ground("d-bg", "sweep", {"wall": "#e9e6e1"})]},
+        {"id": "e", "nodes": [ground("e-bg", "solid", {"color": "moss"}),
+                              ground("e-dots", "stage", {"base": "paper"}, {**FULL, "h": 40})]},
+        {"id": "f", "nodes": [ground("f-bg", "stage", {"base": "paper"}),          # the pattern is in front
+                              ground("f-solid", "solid", {"color": "moss"})]},
     ], {
         "solid": design("Solid", [("color", "color", "#ffffff")]),
         "stage": design("Stage", [("glow", "color", "paper"), ("base", "color", "moss"), ("halo", "number", 0.2)]),
@@ -64,14 +68,17 @@ def test_backgrounds_become_backdrops(blank):
     assert doc["backdrop"] == {"kind": "solid", "color": "night"}            # the most common
     slides = {s["id"]: s for s in doc["slides"]}
     assert "backdrop" not in slides["a"] and "backdrop" not in slides["b"]
-    assert slides["c"]["backdrop"] == {"color": "moss"}                       # the wall-like param, not the glow
+    assert "backdrop" not in slides["c"]                                      # the pattern's colors don't carry
     assert slides["d"]["backdrop"] == {"kind": "sweep", "color": "#e9e6e1"}    # the sweep starter stays a sweep
+    assert slides["e"]["backdrop"] == {"color": "moss"}                        # the solid under the pattern
+    assert slides["f"]["backdrop"] == {"color": "moss"}
     assert all(n["layer"] != "ground" for s in doc["slides"] for n in s["nodes"])
     assert "layerOrder" not in doc
     assert not (blank / "designs").exists()                                    # retired into the backup
     bdir = (blank / rep["backup"]).parent
     assert (bdir / "designs" / "stage.svg").exists()
-    assert any("c (stage.base = moss)" in n for n in rep["notes"])            # what was carried over, said
+    note = next(n for n in rep["notes"] if n.startswith("pattern backgrounds removed"))
+    assert all(f"{sid} (stage)" in note for sid in "cef") and "a (" not in note  # each loss, said
     assert proj.load(blank).ok
 
 
@@ -110,6 +117,17 @@ def test_no_color_anywhere_is_unresolved(blank):
     rep = migrate.run(blank)
     assert not rep["ok"] and rep["unresolved"][0]["path"] == "backdrop"
     assert (blank / "project.json").read_text() == before                     # nothing invented, nothing written
+
+
+def test_only_patterns_is_unresolved(blank):
+    """A pattern's colors are never taken for the backdrop, even when nothing else has one."""
+    v3(blank, [{"id": "a", "nodes": [ground("a-bg", "stage", {"base": "moss"})]}],
+       {"stage": design("Stage", [("base", "color", "moss")])})
+    before = (blank / "project.json").read_text()
+    rep = migrate.run(blank)
+    assert not rep["ok"] and rep["unresolved"][0]["path"] == "backdrop"
+    assert "pattern" in rep["unresolved"][0]["message"]
+    assert (blank / "project.json").read_text() == before
 
 
 def test_v2_files_go_all_the_way(blank):

@@ -4,13 +4,17 @@ v3 painted the canvas with SVG ground designs behind a transparent 3D layer. v4 
 in Blender together with what it stands in front of (`project.backdrop`, `Slide.backdrop`): a
 flat color or a studio sweep. For each slide this step:
 
-- takes the background it showed (its back full-canvas ground node, else the master's, else its
-  first ground node) and carries its color over as the slide's backdrop: the design's color
-  param named like a wall or base (`wall`, `base…`, `bg`, `background…`, `sky…`, `ash…`,
-  `color`), else its first color param, with the node's value over the design's default. The
-  `sweep` and `spotlight` starters become a `sweep` backdrop, everything else `solid`. The
-  most common backdrop becomes the project's, the others slide overrides. Patterns, gradients
-  and glows of a design don't carry over; the report names each slide and what it took;
+- removes every pattern background outright: any design other than the plain starters
+  (`solid`, `grain-solid`, `sweep`, `spotlight`) is a pattern, and nothing of it carries over,
+  not even its colors; a slide that showed only a pattern takes the project's backdrop. The
+  report names each slide and the pattern it lost;
+- takes the plain background a slide showed (its back full-canvas plain ground node, else the
+  master's, else its first plain ground node) and carries its color over as the slide's
+  backdrop: the design's color param named like a wall or base (`wall`, `base…`, `bg`,
+  `background…`, `sky…`, `ash…`, `color`), else its first color param, with the node's value
+  over the design's default. `sweep` and `spotlight` become a `sweep` backdrop, `solid` and
+  `grain-solid` a `solid` one (the grain and the spotlight's glow don't carry over). The most
+  common backdrop becomes the project's, the others slide overrides;
 - removes every ground node (slides and master), the relations that anchored to one, and the
   flow groups left empty;
 - drops `layerOrder` (the order is fixed: scene, images, type) and `lighting.shadow` (shadows
@@ -18,7 +22,7 @@ flat color or a studio sweep. For each slide this step:
 - moves a text block's `data.stack` (the older place) into `layout.stack`, variants included;
 - moves `designs/` into the migration backup.
 
-A project none of whose slides yields a color is left unwritten (`MIGRATION_UNRESOLVED`): set
+A project none of whose slides shows a plain background is left unwritten (`MIGRATION_UNRESOLVED`): set
 `project.backdrop` by hand rather than have the step invent one.
 """
 
@@ -38,6 +42,8 @@ _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 STARTERS = {"solid": ["color"], "grain-solid": ["color"], "sweep": ["wall"], "spotlight": ["wall"],
             "vignette-dark": ["base"], "aurora": ["base", "accent"], "split-tone": ["top", "bottom"]}
 SWEEPS = ("sweep", "spotlight")
+# the backgrounds that are a color (or a sweep); every other design is a pattern and is removed
+PLAIN = ("solid", "grain-solid", *SWEEPS)
 PREFERRED = (r"wall", r"base", r"bg|background", r"sky", r"ash", r"color", r"paper", r"top")
 
 
@@ -59,6 +65,10 @@ def _pick(params: list[tuple[str, Any]]) -> tuple[str, Any] | None:
             if re.search(pattern, name, re.I):
                 return name, default
     return params[0] if params else None
+
+
+def _design(node: dict[str, Any]) -> str:
+    return (node.get("data") or {}).get("design", "")
 
 
 def _backdrop_of(node: dict[str, Any], designs: dict[str, str], tokens: set[str]) -> tuple[dict[str, Any], str] | None:
@@ -129,6 +139,7 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
     project_shadow_off = default_shadow_off(doc.get("lighting"))
     per_slide: dict[str, dict[str, Any] | None] = {}
     lost: list[str] = []
+    patterns: list[str] = []
     for s in slides:
         sid = s.get("id", "?")
         nodes = s.get("nodes") or []
@@ -136,17 +147,21 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
         shows_master = s.get("master") is not False and master_grounds
         if shows_master and isinstance(s.get("master"), list):
             shows_master = [n for n in master_grounds if n.get("id") not in s["master"]]
-        candidates = own + (list(shows_master) if shows_master else [])
+        shown = own + (list(shows_master) if shows_master else [])
+        dropped = sorted({_design(n) for n in shown if _design(n) not in PLAIN})
+        if dropped:
+            patterns.append(f"{sid} ({', '.join(dropped)})")
+        own = [n for n in own if _design(n) in PLAIN]
+        shows_master = [n for n in (shows_master or []) if _design(n) in PLAIN]
+        candidates = own + shows_master
         back = next((n for n in own if covers_canvas(n)), None) \
-            or next((n for n in (shows_master or []) if covers_canvas(n)), None) \
+            or next((n for n in shows_master if covers_canvas(n)), None) \
             or (candidates[0] if candidates else None)
         found = _backdrop_of(back, designs, tokens) if back is not None else None
         if found:
             backdrop, how = found
             per_slide[sid] = backdrop
-            design = (back.get("data") or {}).get("design")
-            plain = design in ("solid", "grain-solid") and len(own) <= 1
-            if not plain:
+            if _design(back) != "solid":
                 lost.append(f"{sid} ({how})")
         else:
             per_slide[sid] = None
@@ -155,8 +170,8 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
 
     colors = [json.dumps(b, sort_keys=True) for b in per_slide.values() if b]
     if not colors:
-        report.unresolve("backdrop", "no slide's background has a color to carry over as the backdrop; "
-                         "set `backdrop` (e.g. {\"kind\": \"solid\", \"color\": \"<token>\"}) in project.json")
+        report.unresolve("backdrop", "no slide has a plain background (solid or sweep) with a color to carry "
+                         "over as the backdrop; pattern backgrounds are removed, not converted; set `backdrop` (e.g. {\"kind\": \"solid\", \"color\": \"<token>\"}) in project.json")
         return doc
     common = json.loads(Counter(colors).most_common(1)[0][0])
     doc["backdrop"] = dict(common)
@@ -214,9 +229,11 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
     others = [f"{sid}: {b['kind']} {b['color']}" for sid, b in per_slide.items() if b and b != common]
     if others:
         report.notes.append("slide backdrops: " + "; ".join(others))
+    if patterns:
+        report.notes.append("pattern backgrounds removed (their slides show the backdrop): " + "; ".join(patterns))
     if lost:
-        report.notes.append("these slides' designed backgrounds became a plain backdrop (patterns, gradients "
-                            "and glows don't carry over): " + "; ".join(lost))
+        report.notes.append("these slides' backgrounds became a plain backdrop (grain and glow don't carry "
+                            "over): " + "; ".join(lost))
     if removed:
         report.notes.append(f"{removed} ground node(s) removed; designs/ moved into the backup")
     if released:
