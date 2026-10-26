@@ -9,9 +9,10 @@ import { Icon } from "../Icon";
 export function SceneStatus() {
   const project = useStudio((s) => s.project);
   const slideId = useStudio((s) => s.activeSlideId);
+  const sceneHash = useStudio((s) => s.sceneHash);
   const scene = useStudio((s) => s.scenes[s.activeSlideId]);
   if (!project || !scene) return null;
-  const sig = sceneSignature(project, slideId);
+  const sig = sceneSignature(project, slideId, sceneHash);
   const image = scene.image;
   const current = image?.sig === sig;
   if (scene.error)
@@ -21,9 +22,8 @@ export function SceneStatus() {
       </div>
     );
   if (image && current && image.quality === "final" && !scene.rendering) {
-    if (image.meta.engine === "none") return null; // a flat backdrop: nothing rendered
     return (
-      <div className="scene-status quiet" title={`Cycles, ${image.meta.seconds}s`}>
+      <div className="scene-status quiet" title={`${image.meta.engine}, ${image.meta.seconds}s`}>
         <Icon name="check" size={12} /> Final
       </div>
     );

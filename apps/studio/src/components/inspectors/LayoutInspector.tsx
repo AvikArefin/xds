@@ -102,7 +102,7 @@ function RelationRow({ node, r, nodes }: { node: BoxNode; r: Relation; nodes: No
   const { attach, detach, select } = useStudio.getState();
   const name = (id: string) => {
     const n = nodes.find((x) => x.id === id);
-    return n ? nodeLabel(n, project) : `${id} (missing)`;
+    return n ? nodeLabel(n) : `${id} (missing)`;
   };
   const value = r.kind === "stack" ? r.gap : r.kind === "pin" || r.kind === "align" ? r.offset : null;
   const setValue = (v: number | undefined) => {
@@ -173,7 +173,7 @@ function AttachMenu({ node, others }: { node: BoxNode; others: BoxNode[] }) {
           const axisOfDir = dir === "below" || dir === "above" ? "y" : "x";
           return (
             <div key={o.id} className="menu-group">
-              <div className="menu-label">{nodeLabel(o, project)}</div>
+              <div className="menu-label">{nodeLabel(o)}</div>
               <MenuItem
                 hint="where it is"
                 onClick={() => {
@@ -212,7 +212,7 @@ export function LayoutInspector({ nodes }: { nodes: BoxNode[] }) {
   const { patchLayout, groupSelection, detachLayout } = useStudio.getState();
   const all = slideNodes(project, slide);
   const single = nodes.length === 1 ? nodes[0] : null;
-  const others = all.filter((n): n is BoxNode => n.layer !== "render" && !nodes.some((s) => s.id === n.id));
+  const others = all.filter((n): n is BoxNode => !nodes.some((s) => s.id === n.id));
   const allText = nodes.every((n) => n.layer === "type");
   const fits = nodes.every((n) => n.layout?.fit === "text");
   const relations = single ? relationsOf(single).filter((r) => r.kind !== "fit") : [];

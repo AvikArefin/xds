@@ -4,28 +4,35 @@ import { SETTLE_MS, createSceneLoop, emptyScene, sceneSignature, type SceneHost,
 
 function project(): Project {
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     id: "p",
     name: "P",
     format: { width: 1080, height: 1350 },
     brand: { colors: [{ name: "paper", hex: "#ffffff" }], typography: {} },
-    backdrop: { kind: "solid", color: "paper" },
-    objects: [{ id: "cube", name: "Cube", kind: "box" }],
+    blend: "scene.blend",
     slides: [
       {
         id: "s1",
+        scene: "s1",
         nodes: [
-          { id: "c", layer: "render", data: { object: "cube" } },
           { id: "t", layer: "type", box: { x: 5, y: 5, w: 50, h: 10 }, data: { text: "Hi", role: "body" } },
         ],
       },
+      { id: "s2", scene: "s2", nodes: [] },
     ],
   };
 }
 
 /** A host with a fake server: each render resolves when the test says so. */
 function host(start: Project) {
-  const state = { project: start, activeSlideId: "s1", gesturing: false, readOnly: false, scenes: {} as Record<string, SceneState> };
+  const state = {
+    project: start,
+    activeSlideId: "s1",
+    sceneHash: "h1",
+    gesturing: false,
+    readOnly: false,
+    scenes: {} as Record<string, SceneState>,
+  };
   const calls: { quality: string; resolve: () => void; sig: string }[] = [];
   let n = 0;
   const h: SceneHost = {
@@ -38,7 +45,7 @@ function host(start: Project) {
         const key = `k${++n}`;
         calls.push({
           quality: body.quality,
-          sig: sceneSignature(body.project, body.slideId),
+          sig: sceneSignature(body.project, body.slideId, state.sceneHash),
           resolve: () => resolve({ key, url: `/api/files/cache/scene/${key}.png`, quality: body.quality, meta: {} as never }),
         });
       }),
@@ -54,16 +61,17 @@ describe("the scene loop", () => {
 
   it("only what the scene depends on counts", () => {
     const p = project();
-    const sig = sceneSignature(p, "s1");
+    const sig = sceneSignature(p, "s1", "h1");
     const text = structuredClone(p);
-    (text.slides[0].nodes![1] as { data: { text: string } }).data.text = "A new headline";
-    expect(sceneSignature(text, "s1")).toBe(sig);
-    const turned = structuredClone(p);
-    turned.slides[0].camera = { mode: "frame", yaw: 40 };
-    expect(sceneSignature(turned, "s1")).not.toBe(sig);
-    const backdrop = structuredClone(p);
-    backdrop.backdrop = { kind: "sweep", color: "paper" };
-    expect(sceneSignature(backdrop, "s1")).not.toBe(sig);
+    (text.slides[0].nodes![0] as { data: { text: string } }).data.text = "A new headline";
+    expect(sceneSignature(text, "s1", "h1")).toBe(sig);
+    expect(sceneSignature(p, "s1", "h2")).not.toBe(sig); // Blender saved the file
+    const other = structuredClone(p);
+    other.slides[0].scene = "s2"; // another scene picked
+    expect(sceneSignature(other, "s1", "h1")).not.toBe(sig);
+    const resized = structuredClone(p);
+    resized.format = { width: 1080, height: 1080 };
+    expect(sceneSignature(resized, "s1", "h1")).not.toBe(sig);
   });
 
   it("asks for a preview at once and the final once the document is still", async () => {
@@ -88,10 +96,8 @@ describe("the scene loop", () => {
     const loop = createSceneLoop(h);
     state.gesturing = true;
     loop.update();
-    for (const yaw of [10, 20, 30]) {
-      const p = structuredClone(state.project);
-      p.slides[0].camera = { mode: "frame", yaw };
-      state.project = p;
+    for (const hash of ["h2", "h3", "h4"]) {
+      state.sceneHash = hash; // Blender saved the file again and again
       loop.update();
     }
     expect(calls.map((c) => c.quality)).toEqual(["preview"]); // the rest wait for it
@@ -103,7 +109,7 @@ describe("the scene loop", () => {
     await flush();
     expect(calls.length).toBe(2);
     expect(calls[1].quality).toBe("preview");
-    expect(calls[1].sig).toBe(sceneSignature(state.project, "s1")); // the newest state, not each step
+    expect(calls[1].sig).toBe(sceneSignature(state.project, "s1", "h4")); // the newest state, not each step
     expect(state.scenes.s1.image?.url).toBe("/api/files/cache/scene/k1.png"); // an older picture meanwhile
   });
 
@@ -112,7 +118,7 @@ describe("the scene loop", () => {
     const loop = createSceneLoop(h);
     loop.update();
     const p = structuredClone(state.project);
-    (p.slides[0].nodes![1] as { data: { text: string } }).data.text = "edited";
+    (p.slides[0].nodes![0] as { data: { text: string } }).data.text = "edited";
     state.project = p;
     loop.update();
     expect(calls.length).toBe(1);

@@ -1,21 +1,9 @@
 /**
  * Pure node edit helpers. Every function returns a new `Project` (structural sharing; nothing is
- * mutated). None of them touches `parts`, `animation` or `screens` of a render node: those are
- * agent-only and are carried through unchanged.
+ * mutated). Nodes are 2D only: the scene behind them is the slide's Blender scene.
  */
 import { orientationOf, resolveVariants, writeNode } from "./variants";
-import type {
-  Box,
-  Layer,
-  Node,
-  Pose,
-  Project,
-  RenderNode,
-  SceneObject,
-  Slide,
-  Stack,
-  Vec3,
-} from "@xds/protocol";
+import type { Box, Layer, Node, Project, Slide, Stack } from "@xds/protocol";
 
 
 /** The few guide numbers placement needs (snake_case like `formats.Guide.to_json()`). */
@@ -25,12 +13,6 @@ export interface GuideLike {
   u: number;
   margins: { top: number; right: number; bottom: number; left: number };
 }
-
-export const NODE_DEFAULT_POSE: Required<Pose> = {
-  position: [0, 0, 0],
-  rotation: [0, 0, 0],
-  scale: [1, 1, 1],
-};
 
 // --- lookups -------------------------------------------------------------------------------
 
@@ -110,7 +92,7 @@ export function findNode(project: Project, nodeId: string): NodeRef | null {
     if (index >= 0) return { slide, slideIndex: si, node: nodes[index] as Node, index };
   }
   const mi = masterNodes(project).findIndex((n) => n.id === nodeId);
-  if (mi >= 0) return { slide: { id: "master", nodes: project.master!.nodes }, slideIndex: -1, node: masterNodes(project)[mi], index: mi };
+  if (mi >= 0) return { slide: { id: "master", nodes: project.master!.nodes } as Slide, slideIndex: -1, node: masterNodes(project)[mi], index: mi };
   return null;
 }
 
@@ -171,10 +153,6 @@ export function updateRawNodes(
     nodes: (s.nodes ?? []).map((n) => (set.has(n.id) ? fn(n as Node) : n)),
   }));
   return updateMasterNodes(next, set, fn);
-}
-
-export function hasBox(n: Node): n is Exclude<Node, RenderNode> {
-  return n.layer !== "render";
 }
 
 /** Remove nodes by id from a slide; a master node's id removes it from the master (every slide). */
@@ -251,9 +229,9 @@ export function addNode(
 ): { project: Project; id: string } {
   const id = freshId(node.id, allNodeIds(project));
   let placed: Node = { ...node, id } as Node;
-  if (hasBox(placed) && guide && size) {
+  if (guide && size) {
     const others = slideNodes(project, slideId)
-      .filter((n): n is Exclude<Node, RenderNode> => n.layer === placed.layer)
+      .filter((n) => n.layer === placed.layer)
       .map((n) => n.box);
     placed = { ...placed, box: { ...placed.box, ...placeInMargin(size, guide, others) } } as Node;
   }
@@ -265,22 +243,16 @@ export function addNode(
 
 // --- duplicate -----------------------------------------------------------------------------
 
-/**
- * Duplicate nodes on a slide with fresh ids, each inserted right after its original in z-order.
- * 2D boxes are offset by `offset` percent; a render node gets a copy of its scene object (fresh id)
- * shifted by `poseOffset` meters, because one object appears at most once per slide.
- */
+/** Duplicate nodes on a slide with fresh ids, each inserted right after its original in z-order,
+ * its box offset by `offset` percent. */
 export function duplicateNodes(
   project: Project,
   slideId: string,
   ids: string[],
   offset: { x: number; y: number } = { x: 2, y: 2 },
-  poseOffset: Vec3 = [0.1, 0, 0],
 ): { project: Project; ids: string[] } {
   const want = new Set(ids);
   const taken = allNodeIds(project);
-  const objTaken = new Set((project.objects ?? []).map((o) => o.id));
-  const newObjects: SceneObject[] = [];
   const newIds: string[] = [];
   const next = updateSlide(project, slideId, (s) => {
     const out: Node[] = [];
@@ -289,28 +261,11 @@ export function duplicateNodes(
       if (!want.has(n.id)) continue;
       const id = freshId(n.id, taken);
       newIds.push(id);
-      if (hasBox(n)) {
-        out.push({ ...structuredClone(n), id, box: roundNodeBox({ ...n.box, x: n.box.x + offset.x, y: n.box.y + offset.y }) } as Node);
-      } else {
-        const obj = (project.objects ?? []).find((o) => o.id === n.data.object);
-        const copy = structuredClone(n) as RenderNode;
-        copy.id = id;
-        if (obj) {
-          const objId = freshId(obj.id, objTaken);
-          newObjects.push({ ...structuredClone(obj), id: objId, name: `${obj.name} copy` });
-          copy.data.object = objId;
-        }
-        const pose = renderNodePose(project, n);
-        copy.data.pose = { ...pose, position: add3(pose.position, poseOffset) };
-        out.push(copy);
-      }
+      out.push({ ...structuredClone(n), id, box: roundNodeBox({ ...n.box, x: n.box.x + offset.x, y: n.box.y + offset.y }) } as Node);
     }
     return { ...s, nodes: out };
   });
-  return {
-    project: newObjects.length ? { ...next, objects: [...(next.objects ?? []), ...newObjects] } : next,
-    ids: newIds,
-  };
+  return { project: next, ids: newIds };
 }
 
 // --- copy and paste ------------------------------------------------------------------------
@@ -337,7 +292,7 @@ export function cloneNodes(nodes: Node[], taken: Set<string>, onSlide: Set<strin
       }
       return out;
     };
-    if (copy.layer !== "render" && copy.layout) {
+    if (copy.layout) {
       const layout = { ...copy.layout };
       if (layout.stack) {
         const stack = remapStack(layout.stack);
@@ -358,56 +313,28 @@ export function cloneNodes(nodes: Node[], taken: Set<string>, onSlide: Set<strin
   });
 }
 
-/**
- * Paste copies of `nodes` onto a slide, appended to its z-order, at the same boxes and poses.
- * A render node whose object is already on that slide gets a copy of the object (fresh id),
- * because one object appears at most once per slide; otherwise the object is shared.
- * Nodes whose object no longer exists are skipped.
- */
+/** Paste copies of `nodes` onto a slide, appended to its z-order, at the same boxes. */
 export function pasteNodes(project: Project, slideId: string, nodes: Node[]): { project: Project; ids: string[] } {
   const slide = project.slides.find((s) => s.id === slideId);
   if (!slide) return { project, ids: [] };
   const onSlide = new Set((slide.nodes ?? []).map((n) => n.id));
-  const objects = project.objects ?? [];
-  const objTaken = new Set(objects.map((o) => o.id));
-  const used = new Set((slide.nodes ?? []).flatMap((n) => (n.layer === "render" ? [n.data.object] : [])));
-  const newObjects: SceneObject[] = [];
-  const copies = cloneNodes(
-    nodes.filter((n) => n.layer !== "render" || objects.some((o) => o.id === n.data.object)),
-    allNodeIds(project),
-    onSlide,
-  );
+  const copies = cloneNodes(nodes, allNodeIds(project), onSlide);
   for (const n of copies) {
-    if (n.layer !== "render") {
-      // a flow group is per slide: membership only survives where the group exists
-      if (n.layout?.group && !slide.groups?.[n.layout.group]) {
-        const layout = { ...n.layout };
-        delete layout.group;
-        if (Object.keys(layout).length) n.layout = layout;
-        else delete n.layout;
-      }
-      continue;
+    // a flow group is per slide: membership only survives where the group exists
+    if (n.layout?.group && !slide.groups?.[n.layout.group]) {
+      const layout = { ...n.layout };
+      delete layout.group;
+      if (Object.keys(layout).length) n.layout = layout;
+      else delete n.layout;
     }
-    const obj = objects.find((o) => o.id === n.data.object)!;
-    if (!used.has(obj.id)) {
-      used.add(obj.id);
-      continue;
-    }
-    const objId = freshId(obj.id, objTaken);
-    newObjects.push({ ...structuredClone(obj), id: objId, name: `${obj.name} copy` });
-    n.data.object = objId;
   }
   const next = updateSlide(project, slideId, (s) => ({ ...s, nodes: [...(s.nodes ?? []), ...copies] as Slide["nodes"] }));
-  return {
-    project: newObjects.length ? { ...next, objects: [...objects, ...newObjects] } : next,
-    ids: copies.map((n) => n.id),
-  };
+  return { project: next, ids: copies.map((n) => n.id) };
 }
 
 /**
  * Insert a copy of `slide` right after the slide `afterId` (default: the end): fresh slide and
- * node ids, "<name> copy", the same camera and lighting, no audit exceptions. Objects are shared
- * (a render node references the same object on both slides).
+ * node ids, "<name> copy", the same Blender scene, no audit exceptions.
  */
 export function duplicateSlide(project: Project, slide: Slide, afterId?: string): { project: Project; id: string } {
   const taken = new Set(project.slides.map((s) => s.id));
@@ -468,36 +395,7 @@ export function nudgeNodes(
   H: number,
 ): Project {
   return updateNodes(project, slideId, ids, (n) =>
-    hasBox(n) ? ({ ...n, box: roundNodeBox({ ...n.box, x: n.box.x + (dx / W) * 100, y: n.box.y + (dy / H) * 100 }) } as Node) : n,
-  );
-}
-
-const add3 = (a: Vec3, b: Vec3): Vec3 => [round(a[0] + b[0], 4), round(a[1] + b[1], 4), round(a[2] + b[2], 4)];
-
-/** The pose a render node shows on its slide: its own, else its object's default, else identity. */
-export function renderNodePose(project: Project, n: RenderNode): Required<Pose> {
-  const obj = (project.objects ?? []).find((o) => o.id === n.data.object);
-  const p = n.data.pose ?? obj?.pose ?? {};
-  return {
-    position: [...(p.position ?? NODE_DEFAULT_POSE.position)] as Vec3,
-    rotation: [...(p.rotation ?? NODE_DEFAULT_POSE.rotation)] as Vec3,
-    scale: [...(p.scale ?? NODE_DEFAULT_POSE.scale)] as Vec3,
-  };
-}
-
-/** Move render nodes by `d` meters (writes this slide's pose; parts/animation/screens untouched). */
-export function nudgePose(project: Project, slideId: string, ids: string[], d: Vec3): Project {
-  return updateNodes(project, slideId, ids, (n) => {
-    if (n.layer !== "render") return n;
-    const pose = renderNodePose(project, n);
-    return { ...n, data: { ...n.data, pose: { ...pose, position: add3(pose.position, d) } } };
-  });
-}
-
-/** Write a render node's pose on a slide. */
-export function setRenderPose(project: Project, slideId: string, nodeId: string, pose: Pose): Project {
-  return updateNodes(project, slideId, [nodeId], (n) =>
-    n.layer === "render" ? { ...n, data: { ...n.data, pose: { ...renderNodePose(project, n), ...pose } } } : n,
+    ({ ...n, box: roundNodeBox({ ...n.box, x: n.box.x + (dx / W) * 100, y: n.box.y + (dy / H) * 100 }) }) as Node,
   );
 }
 
@@ -509,9 +407,9 @@ export function addSlide(project: Project, afterId?: string): { project: Project
   let id = `s${n}`;
   while (taken.has(id)) id = `s${++n}`;
   const ref = project.slides.find((s) => s.id === afterId) ?? project.slides[project.slides.length - 1];
-  // The new slide stands in front of the same backdrop as the one it follows.
-  const slide: Slide = { id, name: `Slide ${project.slides.length + 1}`, nodes: [] };
-  if (ref?.backdrop) slide.backdrop = structuredClone(ref.backdrop);
+  // The new slide shows the same Blender scene as the one it follows, until it gets its own.
+  const slide: Slide = { id, name: `Slide ${project.slides.length + 1}`, scene: ref?.scene ?? id, nodes: [] };
+  if (ref?.blend) slide.blend = ref.blend;
   const at = afterId ? project.slides.findIndex((s) => s.id === afterId) + 1 : project.slides.length;
   const slides = [...project.slides];
   slides.splice(at <= 0 ? slides.length : at, 0, slide);

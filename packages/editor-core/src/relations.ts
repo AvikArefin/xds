@@ -29,7 +29,7 @@ import {
   type LayoutPlacement,
 } from "./layout";
 
-type BoxNode = Exclude<Node, { layer: "render" }>;
+type BoxNode = Node;
 export type StackDir = "below" | "above" | "rightOf" | "leftOf";
 export type Side = "top" | "bottom" | "left" | "right";
 export type PinLine = Pin["to"];
@@ -64,7 +64,7 @@ const fmtU = (v: number) => `${Number.isInteger(v) ? v : round2(v)}u`;
 
 /** Every relation that holds a 2D node, in the order a person reads them. */
 export function relationsOf(n: Node): Relation[] {
-  if (n.layer === "render" || !n.layout) return [];
+  if (!n.layout) return [];
   const l = n.layout;
   const out: Relation[] = [];
   if (l.group) out.push({ kind: "group", name: l.group });
@@ -285,7 +285,7 @@ export function relationForIntent(
 export function wouldLoop(nodeId: string, anchorId: string, nodes: Node[]): boolean {
   const deps = new Map<string, string[]>();
   for (const n of nodes) {
-    if (n.layer === "render" || !n.layout) continue;
+    if (!n.layout) continue;
     const out: string[] = [];
     const st = n.layout.stack;
     if (st) out.push(...STACK_DIRS.map((d) => st[d]).filter((x): x is string => !!x));
@@ -311,7 +311,7 @@ export function followersOf(id: string, nodes: Node[]): string[] {
   while (frontier.length) {
     const cur = frontier.pop()!;
     for (const n of nodes) {
-      if (n.layer === "render" || !n.layout || out.includes(n.id) || n.id === id) continue;
+      if (!n.layout || out.includes(n.id) || n.id === id) continue;
       const st = n.layout.stack;
       const on = (st && STACK_DIRS.some((d) => st[d] === cur)) || (n.layout.align ?? []).some((a) => a.node === cur);
       if (on) {
@@ -362,7 +362,7 @@ export function followEdit(before: Node[], after: Node[], ctx: FollowContext): F
   const shift = (id: string, axis: "x" | "y"): number => {
     const a = old.get(id);
     const b = after.find((n) => n.id === id);
-    if (!a || !b || a.layer === "render" || b.layer === "render") return 0;
+    if (!a || !b) return 0;
     return axis === "x" ? ((b.box.x - a.box.x) / 100) * W : ((b.box.y - a.box.y) / 100) * H;
   };
   const edgeOf = (r: Rect, edge: string) =>
@@ -375,7 +375,7 @@ export function followEdit(before: Node[], after: Node[], ctx: FollowContext): F
   for (const n of after) {
     const was = old.get(n.id);
     const place = ctx.placements[n.id];
-    if (n.layer === "render" || !was || was.layer === "render" || !place) continue;
+    if (!was || !place) continue;
     const spec = n.layout;
     if (!spec || JSON.stringify(spec) !== JSON.stringify(was.layout)) continue; // the relation itself was edited
     const r0 = px(was);
@@ -422,13 +422,13 @@ export function followEdit(before: Node[], after: Node[], ctx: FollowContext): F
     if (place.group) {
       const grp = place.group;
       const axis = grp.axis;
-      const members = after.filter((m): m is BoxNode => m.layer !== "render" && m.layout?.group === grp.name);
+      const members = after.filter((m) => m.layout?.group === grp.name);
       const delta = { x: r1.x - r0.x, y: r1.y - r0.y };
       const together =
         members.length > 1 &&
         members.every((m) => {
           const a = old.get(m.id);
-          if (!a || a.layer === "render") return false;
+          if (!a) return false;
           const ra = px(a);
           const rb = px(m);
           return Math.abs(rb.x - ra.x - delta.x) < 0.01 && Math.abs(rb.y - ra.y - delta.y) < 0.01;

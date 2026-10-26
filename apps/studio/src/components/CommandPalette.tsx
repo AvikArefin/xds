@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Lighting } from "@xds/protocol";
 import { api } from "../api";
 import { SHAPES, SHAPE_LABELS } from "../stage/shapes";
 import { useStudio } from "../store";
@@ -45,18 +44,8 @@ function baseCommands(): Command[] {
     { id: "mode-type", label: "Switch to Text", hint: "2", run: () => st.setMode("type") },
     { id: "mode-image", label: "Switch to 2D", hint: "3", run: () => st.setMode("image") },
     { id: "mode-render", label: "Switch to Scene", hint: "4", run: () => st.setMode("render") },
-    {
-      id: "look",
-      label: "Apply lighting look…",
-      run: () => {},
-      sub: () =>
-        (["softbox", "contrast", "rim", "bright"] as NonNullable<Lighting["look"]>[]).map((look) => ({
-          id: `look-${look}`,
-          label: look[0].toUpperCase() + look.slice(1),
-          hint: "this slide",
-          run: () => useStudio.getState().patchLighting({ look }),
-        })),
-    },
+    { id: "blender", label: "Open this slide's scene in Blender", hint: "save there to re-render", run: () => st.openInBlender() },
+    { id: "new-scene", label: "New scene for this slide", hint: "a copy of its scene", run: () => st.newSceneForSlide() },
     {
       id: "shape",
       label: "Add shape…",
@@ -97,21 +86,6 @@ function baseCommands(): Command[] {
           ],
         }));
       },
-    },
-    {
-      id: "backdrop",
-      label: "Set this slide's backdrop…",
-      run: () => {},
-      sub: () => [
-        { id: "backdrop-solid", label: "Solid", hint: "a flat color, exact to the hex", run: () => useStudio.getState().patchBackdrop({ kind: "solid" }) },
-        { id: "backdrop-sweep", label: "Sweep", hint: "a lit studio paper roll", run: () => useStudio.getState().patchBackdrop({ kind: "sweep" }) },
-        ...(p?.brand.colors ?? []).map((c) => ({
-          id: `backdrop-color-${c.name}`,
-          label: `Color: ${c.name}`,
-          hint: c.hex,
-          run: () => useStudio.getState().patchBackdrop({ color: c.name }),
-        })),
-      ],
     },
   ];
   p?.slides.forEach((s, i) =>

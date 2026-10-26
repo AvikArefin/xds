@@ -42,7 +42,7 @@ export function NodeRow({
       className={nested ? "nested" : undefined}
       label={
         <>
-          {nodeLabel(node, project)}
+          {nodeLabel(node)}
           {relations ? (
             <span className="row-link" title={relations}>
               <Icon name="link" size={11} />
@@ -228,7 +228,7 @@ function AddMenu({ layer }: { layer: Layer }) {
 function relationsTitle(node: Node, nodes: Node[], project: Project): string {
   const name = (id: string) => {
     const n = nodes.find((x) => x.id === id);
-    return n ? nodeLabel(n, project) : id;
+    return n ? nodeLabel(n) : id;
   };
   return relationsOf(node)
     .filter((r) => r.kind !== "group")
@@ -260,11 +260,11 @@ export function LayerList({ layer }: { layer: Layer }) {
   const rows: Row[] = [];
   const placed = new Set<string>();
   for (const n of frontToBack) {
-    const g = n.layer !== "render" ? n.layout?.group : undefined;
+    const g = n.layout?.group;
     if (g && groups[g]) {
       if (placed.has(g)) continue;
       placed.add(g);
-      const members = frontToBack.filter((m) => m.layer !== "render" && m.layout?.group === g);
+      const members = frontToBack.filter((m) => m.layout?.group === g);
       rows.push({ kind: "group", name: g, members });
       if (!folded[g]) for (const m of members) rows.push({ kind: "node", node: m, inGroup: g });
     } else rows.push({ kind: "node", node: n });

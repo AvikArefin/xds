@@ -38,7 +38,7 @@ function liveGuide(): LiveGuide {
 
 function stackSpec(n: Node): LiveNode["stack"] {
   const st = stackOf(n);
-  if (!st || n.layer === "render") return null;
+  if (!st) return null;
   const axis = st.rightOf || st.leftOf ? "x" : "y";
   const dir: 1 | -1 = st.below || st.rightOf ? 1 : -1;
   const path = n.layout?.stack ? "layout.stack.gap" : "data.stack.gap";
@@ -56,10 +56,6 @@ function collect(frame: HTMLElement, zoom: number): { nodes: LiveNode[]; slideId
   for (const n of slideNodes(s.project, slide)) {
     if (n.hidden || s.hiddenLayers.includes(n.layer)) continue;
     const waived = n.exceptions?.map((e) => e.rule);
-    if (n.layer === "render") {
-      nodes.push({ id: n.id, name: n.name, layer: "render", rect: { x: 0, y: 0, w: 0, h: 0 }, waived });
-      continue;
-    }
     const rect = boxBoundsPx(n.box, W, H);
     const base: LiveNode = { id: n.id, name: n.name, layer: n.layer, rect, waived, stack: stackSpec(n) };
     if (n.layer !== "type") {

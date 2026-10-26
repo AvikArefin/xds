@@ -17,12 +17,15 @@ export const server = {
   exportSlides: api.export,
   exports: api.exports,
   scene: api.scene,
+  scenes: api.scenes,
+  openScene: api.openScene,
+  newScene: api.newScene,
   importModel: api.importModel,
   fetchFonts: api.fetchFonts,
 };
 
 export interface ServerEvents {
-  changed?: (d: { hash: string; fileHash: string }) => void;
+  changed?: (d: { hash: string; fileHash: string; sceneHash: string }) => void;
   progress?: (d: { job: string; line: string }) => void;
   project?: (d: { root: string }) => void;
   scene?: (d: { slideId: string; quality: "preview" | "final"; key: string; progress: number }) => void;

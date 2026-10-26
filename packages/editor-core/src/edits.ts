@@ -1,6 +1,6 @@
 /**
  * Structured fixes (design-rules §6.1): an audit finding's `edits` are field writes at a dotted
- * path on a node (`box.y`, `data.size`, `layout.stack.gap`), on a slide (`camera.height`) or on
+ * path on a node (`box.y`, `data.size`, `layout.stack.gap`), on a slide (`groups.intro.gap`) or on
  * the project (`screens.0.scale`). `applyEdit` writes one immutably (structural sharing) and
  * returns the new project, or the same project when the target is missing.
  */

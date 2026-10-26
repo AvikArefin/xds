@@ -1,19 +1,18 @@
 /**
  * The editable canvas: the same <SlideStage> the export renders, scaled with a CSS transform,
- * plus the editor's overlays (guides, selection handles, audit regions) and, in Scene mode, the
- * 3D interaction layer (Overlay3D). The scene picture comes from the scene loop (store/scene.ts).
+ * plus the editor's overlays (guides, selection handles, audit regions). The scene picture comes
+ * from the scene loop (store/scene.ts); the scene itself is changed in Blender.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Finding } from "@xds/protocol";
 import { LAYERS } from "@xds/protocol";
 import { SlideStage } from "../../stage";
-import { getSlide, nodesOf, useStudio } from "../../store";
+import { getSlide, useStudio } from "../../store";
 import { importModel } from "../commands";
 import { useLiveRules } from "../../hooks/useLiveRules";
 import { LiveFindings } from "./LiveFindings";
 import { AuditOverlay, GuidesOverlay, findingAt } from "./Overlays";
 import { Overlay2D } from "./Overlay2D";
-import { Overlay3D } from "./Overlay3D";
 import { SceneStatus } from "./SceneStatus";
 
 const PAD = 48;
@@ -93,7 +92,7 @@ export function EditableStage() {
     });
   }, [focusRect, slideId]);
 
-  // wheel: Cmd/Ctrl zooms the viewport (Overlay3D sizes the scene with a plain wheel)
+  // wheel: Cmd/Ctrl zooms the viewport
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -117,7 +116,6 @@ export function EditableStage() {
 
   const slide = getSlide(project, slideId);
   if (!slide) return <div className="viewport empty">No slide.</div>;
-  const hasRender = nodesOf(slide).some((n) => n.layer === "render");
 
   return (
     <div
@@ -167,7 +165,6 @@ export function EditableStage() {
           {findings.length > 0 && (
             <AuditOverlay findings={findings} W={W} H={H} zoom={zoom} hover={hoverFinding} highlight={highlight} />
           )}
-          {mode === "render" && <Overlay3D W={W} H={H} zoom={zoom} />}
           {mode !== "present" && mode !== "render" && <Overlay2D layer={mode} W={W} H={H} zoom={zoom} />}
         </div>
       </div>
@@ -177,8 +174,10 @@ export function EditableStage() {
         </div>
       )}
       <SceneStatus />
-      {mode === "render" && !hasRender && (
-        <div className="stage-hint">No 3D object on this slide: the scene is its backdrop. Add a model or a shape from the side panel.</div>
+      {mode === "render" && (
+        <div className="stage-hint">
+          Scene “{slide.scene}” is Blender's: Open in Blender (toolbar), change it there and save. The slide re-renders.
+        </div>
       )}
     </div>
   );

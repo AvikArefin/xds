@@ -19,7 +19,6 @@ import type { Rect } from "./box";
 
 /** A node's relations as the engine reads them: `layout`, with a type node's older `data.stack`. */
 export function layoutSpecOf(n: Node): LayoutSpec | null {
-  if (n.layer === "render") return null;
   const stack = stackOf(n);
   if (!n.layout && !stack) return null;
   return { ...(n.layout ?? {}), stack: stack ?? null };

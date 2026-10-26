@@ -13,7 +13,7 @@ export function VariantInspector({ nodes }: { nodes: Node[] }) {
   const project = useStudio((s) => s.project)!;
   const readOnly = useStudio((s) => s.readOnly);
   const { setVariant } = useStudio.getState();
-  const two = nodes.filter((n) => n.layer !== "render");
+  const two = nodes;
   if (!two.length) return null;
   const o = orientationOf(project.format);
   const on = two.filter((n) => hasVariant(n, o)).length;

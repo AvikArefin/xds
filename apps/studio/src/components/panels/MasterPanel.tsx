@@ -24,11 +24,10 @@ export function MasterPanel() {
         {nodes.map((n) => (
           <ListRow
             key={n.id}
-            label={nodeLabel(n, project)}
+            label={nodeLabel(n)}
             title={`${n.id} · double-click to edit it on this slide (for every slide)`}
             hidden={!shown}
             onDoubleClick={() => {
-              if (n.layer === "render") return;
               setMode(n.layer);
               select([n.id]);
             }}

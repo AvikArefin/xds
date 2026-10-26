@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Layer, Project, SceneMeta, SlideMeasure } from "@xds/protocol";
+import type { Layer, Project, SlideMeasure } from "@xds/protocol";
 import { LAYERS } from "@xds/protocol";
 import { api } from "../api";
 import { SlideStage, type StageHandle, type StageStatus } from "../stage/SlideStage";
@@ -19,7 +19,7 @@ export interface XdsRenderApi {
   error: string | null;
   waiting(): string[];
   measure(): Promise<SlideMeasure>;
-  /** Show only these layers ("render" is the scene: backdrop and 3D). */
+  /** Show only these layers ("render" is the slide's Blender scene). */
   showLayers(layers: Layer[]): Promise<void>;
 }
 
@@ -42,7 +42,7 @@ export default function RenderPage() {
     return only ? (only.split(",").filter((l) => (LAYERS as string[]).includes(l)) as Layer[]) : undefined;
   });
   const [data, setData] = useState<ProjectResponse | null>(null);
-  const [scene, setScene] = useState<{ url: string | null; meta: SceneMeta } | null>(null);
+  const [scene, setScene] = useState<{ url: string } | null>(null);
   const [layers, setLayers] = useState<Layer[]>(LAYERS);
   const handleRef = useRef<StageHandle | null>(null);
   const statusRef = useRef<StageStatus | null>(null);
@@ -94,7 +94,7 @@ export default function RenderPage() {
           .scene({ slideId, quality: "final" })
           .then((res) => {
             if (res.superseded) window.xds.error = "the scene render was superseded";
-            else setScene({ url: res.url, meta: res.meta });
+            else setScene({ url: res.url });
           })
           .catch((e: Error) => {
             window.xds.error = `the scene did not render: ${e.message}`;
@@ -132,7 +132,7 @@ export default function RenderPage() {
     window.xds.measure = async () => {
       const h = handleRef.current;
       if (!h) throw new Error("the slide is not mounted");
-      return measure(h, project, slideId, scene?.meta ?? null);
+      return measure(h, project, slideId);
     };
     window.xds.showLayers = async (ls) => {
       flushSync(() => setLayers([...ls]));
@@ -147,7 +147,7 @@ export default function RenderPage() {
       slideId={slideId}
       hash={data.hash}
       guide={data.guide}
-      sceneUrl={scene?.url ?? null}
+      sceneUrl={scene?.url}
       mode="render"
       visibleLayers={layers}
       mountLayers={mountLayers}

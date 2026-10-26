@@ -61,6 +61,8 @@ export interface ProjectResponse {
   project: unknown;
   hash: string;
   fileHash: string;
+  /** Hash of the scene files and screen pages (a Blender save changes it). */
+  sceneHash: string;
   check: ProjectCheck;
   readOnly: boolean;
   guide: Guide | null;
@@ -148,7 +150,7 @@ export interface ModelImportResult {
 
 /** Server-sent events from /api/events. */
 export type ServerEvent =
-  | { type: "changed"; hash: string; fileHash: string }
+  | { type: "changed"; hash: string; fileHash: string; sceneHash: string }
   | { type: "progress"; job: string; line: string }
   | { type: "project"; root: string }
   | { type: "scene"; slideId: string; quality: "preview" | "final"; key: string; progress: number }

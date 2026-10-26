@@ -126,11 +126,6 @@ export function useShortcuts() {
       } else if (key === "g") {
         e.preventDefault();
         st.toggleGuides();
-      } else if (st.mode === "render" && !e.shiftKey) {
-        // what dragging an object does: Move, Turn (rotate), Size
-        if (key === "m") st.setTransformMode("translate");
-        else if (key === "r") st.setTransformMode("rotate");
-        else if (key === "s") st.setTransformMode("scale");
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {

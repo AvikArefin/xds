@@ -17,7 +17,7 @@ import type {
   Snapshot,
 } from "./types";
 
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 export class ApiError extends Error {
   code: string;
@@ -96,17 +96,27 @@ export const api = {
     request<ExportResponse>("POST", "/api/export", { format, force, ...(target ? { target } : {}) }),
   exports: () => request<{ exports: ExportEntry[] }>("GET", "/api/exports"),
   /**
-   * A slide's scene, rendered by Blender (or from its cache): EEVEE `preview` while editing,
-   * Cycles `final` at rest. With `project` the unsaved document renders, else the saved file.
+   * A slide's Blender scene, rendered (or from its cache): an EEVEE `preview`, or the `final`
+   * with the scene's own engine. With `project` the unsaved document says which scene the slide
+   * shows, else the saved file.
    */
   scene: (body: { slideId: string; quality: SceneQuality; project?: Project }) =>
     request<SceneResponse>("POST", "/api/scene", body),
-  importModel: (file: File | Blob, id: string, opts: { name?: string; slide?: string; replace?: boolean } = {}) => {
+  /** What the project's .blend files hold: their scenes, cameras, screen meshes, and the slides using each. */
+  scenes: () => request<{ files: SceneFile[] }>("GET", "/api/scenes"),
+  /** Start Blender's window on the slide's scene (the unsaved document says which). */
+  openScene: (slideId: string, project?: Project) =>
+    request<{ blend: string; scene: string | null }>("POST", "/api/scenes/open", { slideId, ...(project ? { project } : {}) }),
+  /** A copy of the scene `from`, named `name`, in the project's .blend (or `blend`). */
+  newScene: (body: { name: string; from: string; blend?: string }) =>
+    request<{ result: { scene: string; scenes: string[] } }>("POST", "/api/scenes/new", body),
+  /** A model file into a slide's Blender scene (kept in assets/models/, imported into the .blend). */
+  importModel: (file: File | Blob, id: string, scene: string, opts: { name?: string; replace?: boolean } = {}) => {
     const fd = new FormData();
     fd.set("file", file, file instanceof File ? file.name : "model.glb");
     fd.set("id", id);
+    fd.set("scene", scene);
     if (opts.name) fd.set("name", opts.name);
-    if (opts.slide) fd.set("slide", opts.slide);
     if (opts.replace) fd.set("replace", "true");
     return request<{ result: ModelImportResult }>("POST", "/api/models/import", fd);
   },
@@ -125,17 +135,39 @@ export const api = {
   restoreSnapshot: (id: string) => request<{ restored: Snapshot; safety: Snapshot; files: number }>("POST", "/api/snapshots/restore", { id }),
   deleteSnapshot: (id: string) => request<{ deleted: string }>("DELETE", `/api/snapshots/${encodeURIComponent(id)}`),
   library: () => request<{ models: LibraryModel[]; logos: LibraryLogo[] }>("GET", "/api/library"),
-  addLibraryModel: (model: string, opts: { id?: string; slide?: string; screen?: string } = {}) =>
-    request<{ result: { id: string; node: string | null } }>("POST", "/api/models/library", { model, ...opts }),
+  /** A library model into a slide's Blender scene, linked from the xds library (never copied). */
+  addLibraryModel: (model: string, scene: string, opts: { name?: string; screen?: string } = {}) =>
+    request<{ result: { object: string; screens: string[] } }>("POST", "/api/models/library", { model, scene, ...opts }),
   fetchFonts: (family: string) => request<{ fonts: unknown[] }>("POST", "/api/fonts/fetch", { family }),
 };
 
 export type SceneQuality = "preview" | "final";
 
-/** `POST /api/scene`: the render (`url` null: a flat backdrop, nothing drawn), or superseded by a newer request. */
+/** `POST /api/scene`: the render, or superseded by a newer request. */
 export type SceneResponse =
   | { superseded: true }
-  | { superseded?: false; key: string; quality: SceneQuality; url: string | null; meta: SceneMeta; cached: boolean };
+  | { superseded?: false; key: string; quality: SceneQuality; url: string; meta: SceneMeta; cached: boolean };
+
+/** One Blender scene in a project's .blend (`GET /api/scenes`). */
+export interface SceneEntry {
+  name: string;
+  camera: string | null;
+  engine: string;
+  /** Blender object → the xds screen it shows (`xds_screen`). */
+  screens: Record<string, string>;
+  /** The slides showing it. */
+  slides: string[];
+}
+
+/** A project .blend and its scenes. */
+export interface SceneFile {
+  blend: string;
+  libraries: string[];
+  missing: string[];
+  scenes: SceneEntry[];
+  /** Scene names slides ask for that the file doesn't have. */
+  unknown: string[];
+}
 
 export type LayoutMode = "fill" | "replace" | "new";
 
@@ -159,14 +191,14 @@ export interface LayoutReport {
   kept: string[];
   addedRoles: Record<string, { level: string; font: string }>;
   notes: string[];
-  subject?: { node: string; place: { x: number; y: number; height: number } };
+  /** Where the layout wants the product: a hint for framing the slide's Blender scene. */
+  subject?: { scene: string; place: { x: number; y: number; height: number } };
   written: boolean;
 }
 
-/** A device model that ships with xds; projects reference it by `path` (`xds:…`), never copy it. */
+/** A device model that ships with xds; a scene links it from the library, never copies it. */
 export interface LibraryModel {
   id: string;
-  path: string;
   name: string;
   description: string;
   bytes: number;

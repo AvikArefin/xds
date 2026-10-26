@@ -1,16 +1,15 @@
 export * from "./generated/project";
 
-import type { ImageData, ImageNode, RenderNode, ShapeData, TypeNode } from "./generated/project";
+import type { ImageData, ImageNode, ShapeData, TypeNode } from "./generated/project";
 
 /**
  * The three layers, back to front; also the editor's edit modes (plus "present"). The order is
- * fixed: the scene (the backdrop and the 3D, rendered by Blender) is opaque, so images and type
- * always sit in front of it.
+ * fixed: the scene (the slide's Blender scene, rendered by Blender) is opaque, so images and type
+ * always sit in front of it. Only the 2D layers have nodes; the scene is the .blend's.
  */
 export type Layer = "render" | "image" | "type";
-export type Node = ImageNode | TypeNode | RenderNode;
-export type BoxNode = ImageNode | TypeNode;
-export type Vec3 = [number, number, number];
+export type Node = ImageNode | TypeNode;
+export type BoxNode = Node;
 
 export const LAYERS: Layer[] = ["render", "image", "type"];
 
@@ -20,7 +19,7 @@ export const isAsset = (d: ImageNode["data"]): d is ImageData => "asset" in d;
 /** The ornaments the renderer draws (data-models §2.5d). */
 export type Shape = ShapeData["shape"];
 /** The node's stack (`layout.stack`). */
-export const stackOf = (n: Node) => (n.layer === "render" ? undefined : n.layout?.stack ?? undefined);
+export const stackOf = (n: Node) => n.layout?.stack ?? undefined;
 export const LAYER_LABELS: Record<Layer, string> = {
   type: "Text",
   image: "2D",

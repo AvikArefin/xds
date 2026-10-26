@@ -1,4 +1,4 @@
-import type { ImageNode, RenderNode, TypeNode } from "@xds/protocol";
+import type { ImageNode, TypeNode } from "@xds/protocol";
 import { LAYER_LABELS } from "@xds/protocol";
 import { nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
 import { TextField } from "../ui";
@@ -20,7 +20,7 @@ function NodeHeader({ id }: { id: string }) {
   if (!node) return null;
   return (
     <div className="node-header">
-      <TextField value={node.name ?? ""} placeholder={nodeLabel(node, project)} disabled={readOnly} onChange={(v) => renameNode(id, v)} />
+      <TextField value={node.name ?? ""} placeholder={nodeLabel(node)} disabled={readOnly} onChange={(v) => renameNode(id, v)} />
       <span className="muted mono small" title="id (stable)">
         {node.id}
       </span>
@@ -39,7 +39,7 @@ export function Inspector() {
   if (mode === "present") body = <BrandInspector />;
   else {
     const nodes = slideNodes(project, slide).filter((n) => selectedIds.includes(n.id) && n.layer === mode);
-    if (mode === "render") body = <SceneInspector nodes={nodes as RenderNode[]} />;
+    if (mode === "render") body = <SceneInspector />;
     else if (!nodes.length)
       body = (
         <div className="inspector-body">
@@ -53,7 +53,7 @@ export function Inspector() {
       const boxNodes = nodes as (TypeNode | ImageNode)[];
       const groupName = boxNodes.every((n) => n.layout?.group && n.layout.group === boxNodes[0].layout?.group) ? boxNodes[0].layout?.group : undefined;
       const group = groupName ? slide?.groups?.[groupName] : undefined;
-      const members = groupName ? slideNodes(project, slide).filter((n) => n.layer !== "render" && n.layout?.group === groupName).length : 0;
+      const members = groupName ? slideNodes(project, slide).filter((n) => n.layout?.group === groupName).length : 0;
       body = (
         <div className="inspector-body">
           {nodes.length === 1 && <NodeHeader id={nodes[0].id} />}

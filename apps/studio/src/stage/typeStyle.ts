@@ -4,7 +4,7 @@
  * Size: `effectiveSize` (a px size, or a scale of the role's size / the band default);
  * lineHeight = midpoint of the band's line-height range, weight 400,
  * letterSpacing 0; color: node/role color → the brand color named "ink" → the brand color with
- * the best contrast against the slide's backdrop color.
+ * the best contrast against white (the scene's colors are known only from its picture).
  */
 import { effectiveSize } from "@xds/editor-core";
 import type { Project, TypeData, TypeRole } from "@xds/protocol";

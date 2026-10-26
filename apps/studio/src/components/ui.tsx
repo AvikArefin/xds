@@ -677,7 +677,7 @@ export function MenuItem({ children, onClick, disabled, hint }: { children: Reac
 }
 
 /**
- * One row of a side-panel list (layers, nodes, 3D objects): drag handle, name, actions that
+ * One row of a side-panel list (layers, nodes, scenes): drag handle, name, actions that
  * brighten on hover or selection. Every list uses it, so rows look and behave the same.
  * Drag-and-drop is scoped by `dragType`: rows only accept drops of their own kind.
  */

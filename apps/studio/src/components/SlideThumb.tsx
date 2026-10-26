@@ -1,8 +1,8 @@
 /**
  * A slide thumbnail. When a current render exists (the audit renders every slide into
  * cache/<hash>/slides/) it shows that PNG; otherwise a light schematic drawn from the document
- * over the slide's scene: its newest render when the editor has one, else the backdrop color
- * and the 3D subject's frame position. Cheap enough for a rail.
+ * over the newest render of the slide's scene the editor has (a neutral gray until then).
+ * Cheap enough for a rail.
  */
 import { memo, useState } from "react";
 import { isAsset, isShape, type Asset, type Node, type Project, type Slide, type TypeNode } from "@xds/protocol";
@@ -11,7 +11,7 @@ import { fileUrl } from "../api";
 import { ShapeSvg, shapeStyle } from "../stage/shapes";
 import { stackUnit } from "../stage/TypeLayer";
 import { bandFor } from "../stage/typeStyle";
-import { backdropHex, colorHex, effectiveCamera, layerOrder, useStudio } from "../store";
+import { colorHex, layerOrder, useStudio } from "../store";
 
 export const SlideThumb = memo(function SlideThumb({
   project,
@@ -44,27 +44,12 @@ export const SlideThumb = memo(function SlideThumb({
   const order = layerOrder();
   const nodes = effectiveNodes(project, slide).filter((n) => !n.hidden);
   const sorted = [...nodes].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
-  const cam = effectiveCamera(slide);
   const assets = new Map<string, Asset>((project.assets ?? []).map((a) => [a.id, a]));
-  const base = backdropHex(project, slide);
 
   return (
-    <div className="thumb" style={{ width, height, background: base ?? "#222" }}>
+    <div className="thumb" style={{ width, height, background: "#222" }}>
       {scene?.url && <img className="thumb-scene" src={scene.url} alt="" width={width} height={height} draggable={false} />}
       {sorted.map((n) => {
-        if (n.layer === "render") {
-          if (scene) return null;
-          if (cam.mode !== "frame") return <div key={n.id} className="thumb-subject" style={{ left: "40%", top: "35%", width: "20%", height: "35%" }} />;
-          const h = cam.height;
-          const w = Math.min(60, h * 0.6 * (H / W));
-          return (
-            <div
-              key={n.id}
-              className="thumb-subject"
-              style={{ left: `${cam.x - w / 2}%`, top: `${cam.y - h / 2}%`, width: `${w}%`, height: `${h}%` }}
-            />
-          );
-        }
         const b = n.box;
         const style: React.CSSProperties = {
           left: `${b.x}%`,
@@ -81,7 +66,7 @@ export const SlideThumb = memo(function SlideThumb({
             const bh = (b.h / 100) * H;
             return (
               <div key={n.id} className="thumb-image" style={style}>
-                <ShapeSvg shape={n.data.shape} w={bw} h={bh} u={u} style={shapeStyle(n.data, project, base, u)} params={n.data.params ?? undefined} />
+                <ShapeSvg shape={n.data.shape} w={bw} h={bh} u={u} style={shapeStyle(n.data, project, null, u)} params={n.data.params ?? undefined} />
               </div>
             );
           }

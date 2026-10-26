@@ -5,7 +5,8 @@
  *
  * Every edit goes through a guarded action (dataflow.md §1.1): the node's layer must match the
  * mode, the node must not be locked, Present rejects node edits, and a read-only document rejects
- * everything. No action writes a render node's `parts`, `animation` or `screens`.
+ * everything. The 3D scene is the slide's Blender scene: the editor only names it (`slide.scene`),
+ * opens it in Blender, or copies it for a slide.
  */
 import { create, useStore } from "zustand";
 import { temporal } from "zundo";
@@ -13,8 +14,6 @@ import type {
   AuditReport,
   Box,
   Edit,
-  FrameCamera,
-  FreeCamera,
   Finding,
   Format,
   ImageNode,
@@ -22,16 +21,11 @@ import type {
   Group,
   Layout,
   Pins,
-  Lighting,
   Node,
-  Pose,
   Project,
-  RenderNode,
-  SceneObject,
   Shape,
   Slide,
   TypeNode,
-  Backdrop,
 } from "@xds/protocol";
 import {
   addNode,
@@ -53,17 +47,14 @@ import {
   pinnedEdgeValue,
   moveSlide as moveSlideCore,
   nudgeNodes,
-  nudgePose,
   pasteNodes,
   pxRectToBox,
   removeNodes,
   reorderInLayer,
-  renderNodePose,
   orientationOf,
   updateNodes,
   updateRawNodes,
   updateSlide,
-  effectiveBackdrop,
   followEdit,
   withRelation,
   withoutRelation,
@@ -75,17 +66,17 @@ import {
   type Edge as PinEdge,
   type LayoutPlacement,
 } from "@xds/editor-core";
-import type { LibraryLogo } from "../api";
+import type { LibraryLogo, SceneFile } from "../api";
 import { createSceneLoop, emptyScene, type SceneState } from "./scene";
 import { ServerError, server, subscribeEvents } from "./server";
 import type { ExportEntry, GuideJson, Job, Mode, Notice, NoticeLevel } from "./types";
-import { boxPx, effectiveLighting, getSlide, nodesOf, slideNodes, typeStyle } from "./model";
+import { boxPx, getSlide, nodesOf, slideNodes, typeStyle } from "./model";
 
 export * from "./types";
 export * from "./model";
 export { sceneSignature, type SceneImage, type SceneState } from "./scene";
 
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 type Tracked = Pick<StudioState, "project" | "selectedIds" | "activeSlideId" | "mode">;
 
@@ -114,6 +105,10 @@ export interface StudioState {
   savedJson: string;
   hash: string;
   fileHash: string;
+  /** Hash of the scene files and screen pages: a Blender save changes it, and the scenes re-render. */
+  sceneHash: string;
+  /** What the project's .blend files hold (`GET /api/scenes`); null until loaded. */
+  sceneFiles: SceneFile[] | null;
   guide: GuideJson | null;
   check: { ok: boolean; findings: Finding[] };
   readOnly: boolean;
@@ -123,9 +118,7 @@ export interface StudioState {
   mode: Mode;
   activeSlideId: string;
   selectedIds: string[];
-  /** What dragging a 3D object does on the canvas: move it, turn it, or size it. */
-  transformMode: "translate" | "rotate" | "scale";
-  /** A drag or a burst of wheel events is running (one undo step; the scene renders previews). */
+  /** A drag or a burst of wheel events is running (one undo step). */
   gesturing: boolean;
   /** Editor-only locks (not saved: the schema has no lock field). */
   locked: Record<string, boolean>;
@@ -199,7 +192,6 @@ export interface StudioActions {
   select(ids: string[], opts?: { additive?: boolean; toggle?: boolean }): void;
   selectAll(): void;
   clearSelection(): void;
-  setTransformMode(m: StudioState["transformMode"]): void;
   toggleLock(id: string): void;
   /** The stage resolved the layout relations: keep every decided box field in step (no undo step, not dirty). */
   syncLayout(placements: Map<string, LayoutPlacement>): void;
@@ -264,17 +256,14 @@ export interface StudioActions {
   addShapeNode(shape: Shape): void;
   /** Register a library logo as an asset (by reference) if the project hasn't yet, and place it. */
   addLibraryLogo(logo: LibraryLogo): void;
-  addShape(kind: SceneObject["kind"]): void;
-  addObjectToSlide(objectId: string): void;
-  commitPoses(poses: Record<string, Pose>): void;
-  setCamera(cam: FrameCamera | FreeCamera | null): void;
-  patchCamera(patch: Partial<FrameCamera>): void;
-  patchLighting(patch: Partial<Lighting>, remove?: (keyof Lighting)[]): void;
-  useLightingForAll(): void;
-  /** Override the project's backdrop on the active slide, field by field (`remove`: back to the project's). */
-  patchBackdrop(patch: Partial<Backdrop>, remove?: (keyof Backdrop)[]): void;
-  /** Make the active slide's backdrop the project's, for every slide. */
-  useBackdropForAll(): void;
+  /** Reload what the project's scene files hold (`GET /api/scenes`). */
+  loadScenes(): Promise<void>;
+  /** Show another Blender scene on the active slide (`slide.scene`). */
+  setSlideScene(name: string): void;
+  /** Start Blender's window on the active slide's scene; saving there re-renders it here. */
+  openInBlender(): Promise<void>;
+  /** A copy of the active slide's scene, named after the slide, and shown on it. */
+  newSceneForSlide(): Promise<void>;
 
   editProject(fn: (p: Project) => Project, what?: string): boolean;
   setFormat(fmt: Format): void;
@@ -319,6 +308,8 @@ const initial: StudioState = {
   savedJson: "",
   hash: "",
   fileHash: "",
+  sceneHash: "",
+  sceneFiles: null,
   guide: null,
   check: { ok: true, findings: [] },
   readOnly: true,
@@ -326,7 +317,6 @@ const initial: StudioState = {
   mode: "present",
   activeSlideId: "",
   selectedIds: [],
-  transformMode: "translate",
   gesturing: false,
   locked: {},
   layout: {},
@@ -467,7 +457,7 @@ export const useStudio = create<Studio>()(
       const pruneGroups = (p: Project, slideId: string): Project => {
         const slide = getSlide(p, slideId);
         if (!slide?.groups) return p;
-        const used = new Set(effectiveNodes(p, slide).flatMap((n) => (n.layer !== "render" && n.layout?.group ? [n.layout.group] : [])));
+        const used = new Set(effectiveNodes(p, slide).flatMap((n) => (n.layout?.group ? [n.layout.group] : [])));
         const groups = Object.fromEntries(Object.entries(slide.groups).filter(([name]) => used.has(name)));
         if (Object.keys(groups).length === Object.keys(slide.groups).length) return p;
         return updateSlide(p, slideId, (sl) => {
@@ -560,6 +550,7 @@ export const useStudio = create<Studio>()(
           savedJson: parsed ? JSON.stringify(parsed) : "",
           hash: data.hash,
           fileHash: data.fileHash,
+          sceneHash: data.sceneHash,
           guide: data.guide,
           check: data.check,
           readOnly,
@@ -581,6 +572,7 @@ export const useStudio = create<Studio>()(
         else if (reason === "conflict") notify("warning", "The file changed on disk before saving; reloaded it. Your edits were replaced.");
         if (readOnly && parsed) notify("error", `Read-only: ${data.check.findings.length} finding(s) must be fixed in the file.`);
         if (reason === "initial" || reason === "switch") void get().loadExports();
+        if (parsed && (reason !== "external" || data.sceneHash !== before.sceneHash || !before.sceneFiles)) void get().loadScenes();
       };
 
       return {
@@ -668,7 +660,7 @@ export const useStudio = create<Studio>()(
             const changes = new Map<string, Node>();
             for (const n of effectiveNodes(p, slide)) {
               const place = placements.get(n.id);
-              if (n.layer === "render" || !place) continue;
+              if (!place) continue;
               const box: Box = { ...n.box };
               let touched = false;
               for (const key of ["x", "y", "w", "h"] as const) {
@@ -750,7 +742,6 @@ export const useStudio = create<Studio>()(
           });
         },
         clearSelection: () => get().selectedIds.length && set({ selectedIds: [] }),
-        setTransformMode: (transformMode) => set({ transformMode }),
         toggleLock: (id) => set((s) => ({ locked: { ...s.locked, [id]: !s.locked[id] } })),
 
         // ---- view ------------------------------------------------------------------------------
@@ -782,13 +773,12 @@ export const useStudio = create<Studio>()(
         setBoxes: (boxes) => {
           get().editNodes(
             Object.keys(boxes),
-            (n) => (n.layer === "render" ? n : ({ ...n, box: { ...boxes[n.id] } } as Node)),
+            (n) => (({ ...n, box: { ...boxes[n.id] } } as Node)),
             { quiet: true },
           );
         },
         patchBox: (ids, patch) => {
           get().editNodes(ids, (n) => {
-            if (n.layer === "render") return n;
             const box = { ...n.box, ...patch } as Box;
             for (const k of Object.keys(patch) as (keyof Box)[]) if (patch[k] === undefined) delete box[k];
             return { ...n, box } as Node;
@@ -809,9 +799,8 @@ export const useStudio = create<Studio>()(
         },
         patchLayout: (ids, fn) => {
           get().editNodes(ids, (n) => {
-            if (n.layer === "render") return n;
             const next = fn(n.layout, n);
-            const out = { ...n } as Exclude<Node, RenderNode>;
+            const out = { ...n } as Node;
             const clean = next && Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined && v !== null));
             if (clean && Object.keys(clean).length) out.layout = clean as Layout;
             else delete out.layout;
@@ -820,8 +809,7 @@ export const useStudio = create<Studio>()(
         },
         detachLayout: (ids, which) => {
           get().editNodes(ids, (n) => {
-            if (n.layer === "render") return n;
-            const out = { ...n } as Exclude<Node, RenderNode>;
+            const out = { ...n } as Node;
             const layout = { ...(n.layout ?? {}) } as Layout;
             const drop = (k: keyof Layout) => delete layout[k];
             if (which === "pin" || which === "all") drop("pin");
@@ -889,7 +877,7 @@ export const useStudio = create<Studio>()(
           if (ok.length < 2) return notify("info", "Select two or more blocks on this slide to group them.");
           const taken = new Set(Object.keys(slide.groups ?? {}));
           const name = freshId(ok[0], taken);
-          let p = updateNodes(s.project, slide.id, ok, (n) => (n.layer === "render" ? n : ({ ...n, layout: { ...(n.layout ?? {}), group: name } } as Node)));
+          let p = updateNodes(s.project, slide.id, ok, (n) => (({ ...n, layout: { ...(n.layout ?? {}), group: name } } as Node)));
           p = updateSlide(p, slide.id, (sl) => ({ ...sl, groups: { ...(sl.groups ?? {}), [name]: { direction, gap: 2, align: "start" } } }));
           commit(p, { selectedIds: ok });
         },
@@ -897,12 +885,11 @@ export const useStudio = create<Studio>()(
           const s = get();
           const slide = slideOf();
           if (!canEditDoc() || !s.project || !slide?.groups?.[name]) return;
-          const members = effectiveNodes(s.project, slide).filter((n) => n.layer !== "render" && n.layout?.group === name).map((n) => n.id);
+          const members = effectiveNodes(s.project, slide).filter((n) => n.layout?.group === name).map((n) => n.id);
           let p = updateNodes(s.project, slide.id, members, (n) => {
-            if (n.layer === "render") return n;
             const layout = { ...(n.layout ?? {}) };
             delete layout.group;
-            const out = { ...n } as Exclude<Node, RenderNode>;
+            const out = { ...n } as Node;
             if (Object.keys(layout).length) out.layout = layout;
             else delete out.layout;
             return out;
@@ -919,8 +906,8 @@ export const useStudio = create<Studio>()(
         },
         ungroupSelection: () => {
           const s = get();
-          const node = slideNodes(s.project, slideOf()).find((n) => s.selectedIds.includes(n.id) && n.layer !== "render" && n.layout?.group);
-          const name = node && node.layer !== "render" ? node.layout?.group : undefined;
+          const node = slideNodes(s.project, slideOf()).find((n) => s.selectedIds.includes(n.id) && n.layout?.group);
+          const name = node?.layout?.group;
           if (name) get().ungroup(name);
         },
         patchGroup: (name, patch) => {
@@ -977,7 +964,6 @@ export const useStudio = create<Studio>()(
           if (!canEditDoc() || !s.project || !slide) return;
           const node = nodesOf(slide).find((n) => n.id === id);
           if (!node) return notify("info", "Only a node of this slide can become a master node.");
-          if (node.layer === "render") return notify("info", "3D objects stay per slide; master nodes are backgrounds, images, shapes and text.");
           const r = await get().ask({
             title: `Show “${node.name || node.id}” on every slide?`,
             message: "It moves to the project's master nodes: drawn behind each slide's own nodes of its layer, edited once for all slides. Relations to this slide's nodes are released.",
@@ -987,7 +973,7 @@ export const useStudio = create<Studio>()(
           if (r === null) return;
           const masters = new Set((get().project!.master?.nodes ?? []).map((n) => n.id));
           let p = updateNodes(get().project!, slide.id, [id], (n) => {
-            if (n.layer === "render" || !n.layout) return n;
+            if (!n.layout) return n;
             const layout = { ...n.layout };
             if (layout.stack && !masters.has(layout.stack.below ?? layout.stack.above ?? layout.stack.rightOf ?? layout.stack.leftOf ?? "")) delete layout.stack;
             if (layout.align) {
@@ -996,7 +982,7 @@ export const useStudio = create<Studio>()(
               else delete layout.align;
             }
             delete layout.group;
-            const out = { ...n } as Exclude<Node, RenderNode>;
+            const out = { ...n } as Node;
             if (Object.keys(layout).length) out.layout = layout;
             else delete out.layout;
             return out;
@@ -1053,23 +1039,14 @@ export const useStudio = create<Studio>()(
             return;
           }
           const r = pasteNodes(s.project, s.activeSlideId, clip.nodes);
-          if (!r.ids.length) return notify("warning", "Nothing to paste: the copied objects are gone from this project.");
-          if (r.ids.length < clip.nodes.length) notify("warning", "Some copied objects are gone from this project and were skipped.");
           commit(r.project, { selectedIds: r.ids, mode: clip.layer });
         },
         nudge: (dx, dy, big) => {
           const s = get();
           const ok = guardIds(s.selectedIds, { quiet: true });
           if (!ok.length || !s.project) return;
-          if (s.mode === "render") {
-            const step = big ? 0.1 : 0.01;
-            commit(nudgePose(s.project, s.activeSlideId, ok, [dx * step, -dy * step, 0]));
-          } else {
-            const step = big ? s.guide?.u ?? 8 : 1;
-            commit(
-              nudgeNodes(s.project, s.activeSlideId, ok, dx * step, dy * step, s.project.format.width, s.project.format.height),
-            );
-          }
+          const step = big ? s.guide?.u ?? 8 : 1;
+          commit(nudgeNodes(s.project, s.activeSlideId, ok, dx * step, dy * step, s.project.format.width, s.project.format.height));
         },
         reorder: (id, to) => {
           const ok = guardIds([id]);
@@ -1082,10 +1059,7 @@ export const useStudio = create<Studio>()(
           const ok = guardIds(s.selectedIds);
           if (ok.length < 2 || !s.project) return;
           const { width: W, height: H } = s.project.format;
-          const nodes = nodesOf(slideOf()).filter((n) => ok.includes(n.id) && n.layer !== "render") as Exclude<
-            Node,
-            RenderNode
-          >[];
+          const nodes = nodesOf(slideOf()).filter((n) => ok.includes(n.id));
           const out = alignRects(
             nodes.map((n) => boxPx(n.box, W, H)),
             how,
@@ -1099,10 +1073,7 @@ export const useStudio = create<Studio>()(
           const ok = guardIds(s.selectedIds);
           if (ok.length < 2 || !s.project) return;
           const { width: W, height: H } = s.project.format;
-          const nodes = nodesOf(slideOf()).filter((n) => ok.includes(n.id) && n.layer !== "render") as Exclude<
-            Node,
-            RenderNode
-          >[];
+          const nodes = nodesOf(slideOf()).filter((n) => ok.includes(n.id));
           const out = distributeRects(
             nodes.map((n) => boxPx(n.box, W, H)),
             axis,
@@ -1165,140 +1136,45 @@ export const useStudio = create<Studio>()(
           }
           placeImage(project, asset.id, logo.width && logo.height ? logo.width / logo.height : undefined);
         },
-        addShape: (kind) => {
-          const s = get();
-          if (!canEditDoc() || !s.project) return;
-          if (s.mode !== "render") return notify("info", "Switch to Scene (4) to add a shape.");
-          const p = s.project;
-          const objIds = new Set((p.objects ?? []).map((o) => o.id));
-          const id = freshId(kind, objIds);
-          const params: Record<string, Record<string, number>> = {
-            box: { width: 0.2, height: 0.2, depth: 0.2 },
-            sphere: { radius: 0.1 },
-            cylinder: { radius: 0.08, height: 0.2 },
-            torus: { radius: 0.1, tube: 0.03 },
-            plane: { width: 0.3, height: 0.3 },
-          };
-          const materials = [...(p.materials ?? [])];
-          let material = materials[0]?.id;
-          if (!material) {
-            material = "default";
-            materials.push({ id: material, name: "Default", color: "#d9d6d0", metalness: 0, roughness: 0.45 });
+        loadScenes: async () => {
+          try {
+            const r = await server.scenes();
+            set({ sceneFiles: r.files });
+          } catch (e) {
+            set({ sceneFiles: null });
+            notify("error", `Could not read the scene files: ${(e as Error).message}`);
           }
-          const obj: SceneObject = {
-            id,
-            name: kind[0].toUpperCase() + kind.slice(1),
-            kind,
-            params: params[kind] ?? {},
-            material,
-            pose: {
-              position: [0, kind === "sphere" || kind === "torus" ? 0.1 : 0, 0],
-              rotation: [0, 0, 0],
-              scale: [1, 1, 1],
-            },
-          };
-          const withObj = { ...p, materials, objects: [...(p.objects ?? []), obj] };
-          const node: RenderNode = { id, layer: "render", data: { object: id } };
-          const r = addNode(withObj, s.activeSlideId, node);
-          commit(r.project, { selectedIds: [r.id] });
         },
-        addObjectToSlide: (objectId) => {
+        setSlideScene: (name) => {
           const s = get();
-          if (!canEditDoc() || !s.project) return;
-          if (nodesOf(slideOf()).some((n) => n.layer === "render" && n.data.object === objectId))
-            return notify("info", "That object is already on this slide.");
-          const r = addNode(s.project, s.activeSlideId, { id: objectId, layer: "render", data: { object: objectId } } as RenderNode);
-          commit(r.project, { selectedIds: s.mode === "render" ? [r.id] : s.selectedIds });
+          if (!canEditDoc() || !s.project || !name) return;
+          commit(updateSlide(s.project, s.activeSlideId, (sl) => ({ ...sl, scene: name })));
         },
-        commitPoses: (poses) => {
+        openInBlender: async () => {
           const s = get();
-          const ok = guardIds(Object.keys(poses));
-          if (!ok.length) return;
-          commit(
-            updateNodes(s.project!, s.activeSlideId, ok, (n) => {
-              if (n.layer !== "render") return n;
-              const cur = renderNodePose(s.project!, n);
-              return { ...n, data: { ...n.data, pose: { ...cur, ...poses[n.id] } } };
-            }),
-          );
+          if (!s.project || !s.activeSlideId) return;
+          try {
+            const r = await server.openScene(s.activeSlideId, s.project);
+            notify("info", `Blender is opening ${r.blend}${r.scene ? ` on scene “${r.scene}”` : ""}. Save there (⌘S) and the slide re-renders here.`);
+          } catch (e) {
+            notify("error", `Could not open Blender: ${(e as Error).message}`);
+          }
         },
-        setCamera: (cam) => {
+        newSceneForSlide: async () => {
           const s = get();
-          if (!canEditDoc() || !s.project) return;
-          commit(
-            updateSlide(s.project, s.activeSlideId, (sl) => {
-              const out = { ...sl } as Slide;
-              if (cam) out.camera = cam;
-              else delete out.camera;
-              return out;
-            }),
-          );
-        },
-        patchCamera: (patch) => {
-          const s = get();
-          if (!canEditDoc(true) || !s.project) return;
-          commit(
-            updateSlide(s.project, s.activeSlideId, (sl) => {
-              const cur = sl.camera && sl.camera.mode !== "free" ? (sl.camera as FrameCamera) : { mode: "frame" as const };
-              return { ...sl, camera: { ...cur, ...patch, mode: "frame" } };
-            }),
-          );
-        },
-        patchLighting: (patch, remove = []) => {
-          const s = get();
-          if (!canEditDoc(true) || !s.project) return;
-          commit(
-            updateSlide(s.project, s.activeSlideId, (sl) => {
-              const lighting = { ...(sl.lighting ?? {}), ...patch } as Record<string, unknown>;
-              for (const k of remove) delete lighting[k];
-              for (const k of Object.keys(lighting)) if (lighting[k] === undefined) delete lighting[k];
-              const out = { ...sl, lighting } as Slide;
-              if (!Object.keys(lighting).length) delete out.lighting;
-              return out;
-            }),
-          );
-        },
-        useLightingForAll: () => {
-          const s = get();
-          if (!canEditDoc() || !s.project) return;
-          const eff = effectiveLighting(s.project, slideOf());
-          const lighting: Lighting = { ...eff };
-          if (!lighting.tint) delete lighting.tint;
-          const slides = s.project.slides.map((sl) => {
-            if (!sl.lighting) return sl;
-            const out = { ...sl };
-            delete out.lighting;
-            return out;
-          }) as Project["slides"];
-          commit({ ...s.project, lighting, slides });
-          notify("success", "Lighting is now the project default for every slide.");
-        },
-        patchBackdrop: (patch, remove = []) => {
-          const s = get();
-          if (!canEditDoc(true) || !s.project) return;
-          commit(
-            updateSlide(s.project, s.activeSlideId, (sl) => {
-              const backdrop = { ...(sl.backdrop ?? {}), ...patch } as Record<string, unknown>;
-              for (const k of remove) delete backdrop[k];
-              for (const k of Object.keys(backdrop)) if (backdrop[k] === undefined) delete backdrop[k];
-              const out = { ...sl, backdrop } as Slide;
-              if (!Object.keys(backdrop).length) delete out.backdrop;
-              return out;
-            }),
-          );
-        },
-        useBackdropForAll: () => {
-          const s = get();
-          if (!canEditDoc() || !s.project) return;
-          const backdrop = effectiveBackdrop(s.project, slideOf());
-          const slides = s.project.slides.map((sl) => {
-            if (!sl.backdrop) return sl;
-            const out = { ...sl };
-            delete out.backdrop;
-            return out;
-          }) as Project["slides"];
-          commit({ ...s.project, backdrop, slides });
-          notify("success", "This backdrop is now the project's, on every slide.");
+          const slide = slideOf();
+          if (!canEditDoc() || !s.project || !slide) return;
+          const blend = slide.blend ?? s.project.blend;
+          const file = s.sceneFiles?.find((f) => f.blend === blend);
+          const name = freshId(slide.id, new Set((file?.scenes ?? []).map((sc) => sc.name)));
+          try {
+            await server.newScene({ name, from: slide.scene, ...(slide.blend ? { blend: slide.blend } : {}) });
+          } catch (e) {
+            return notify("error", `Could not copy the scene: ${(e as Error).message}`);
+          }
+          get().setSlideScene(name);
+          void get().loadScenes();
+          notify("success", `Scene “${name}” is a copy of “${slide.scene}”, now on this slide. Change it in Blender.`);
         },
 
         // ---- project-level ---------------------------------------------------------------------
@@ -1424,7 +1300,7 @@ export const useStudio = create<Studio>()(
             patch.selectedIds = [node.id];
           } else patch.selectedIds = [];
           let rect = f.region ?? null;
-          if (!rect && node && node.layer !== "render") rect = boxPx(node.box, s.project.format.width, s.project.format.height);
+          if (!rect && node) rect = boxPx(node.box, s.project.format.width, s.project.format.height);
           if (rect) patch.focusRect = { slideId, ...rect, t: Date.now() };
           set(patch);
         },
@@ -1501,6 +1377,13 @@ export const useStudio = create<Studio>()(
               const s = get();
               if (d.hash === s.hash && d.fileHash === s.fileHash) return;
               if (s.saving) return;
+              if (d.fileHash === s.fileHash) {
+                // project.json is as we have it: a scene file or a screen changed (Blender saved).
+                // The new sceneHash re-renders the scenes; the document stays.
+                set({ hash: d.hash, sceneHash: d.sceneHash });
+                if (d.sceneHash !== s.sceneHash) void get().loadScenes();
+                return;
+              }
               void applyLoaded("external");
             },
             progress: (d) => {
@@ -1548,7 +1431,7 @@ const sceneLoop = createSceneLoop({
   render: (body) => server.scene(body),
 });
 useStudio.subscribe((s, prev) => {
-  if (s.project !== prev.project || s.activeSlideId !== prev.activeSlideId) sceneLoop.update();
+  if (s.project !== prev.project || s.activeSlideId !== prev.activeSlideId || s.sceneHash !== prev.sceneHash) sceneLoop.update();
 });
 
 /** Convenience: the active slide. */

@@ -5,8 +5,8 @@
  * contrast, the subject, images' opaque ink and composition stay the audit's. The live set is a
  * preview; `xds audit` is the source of truth.
  *
- * Differences from the audit, by design: EDGES_KISSING and POSITION_NEAR_MISS skip the 3D
- * subject (its silhouette needs a render); OUTSIDE_MARGIN and EDGES_KISSING use an image's box,
+ * Differences from the audit, by design: the scene's pixels are the audit's (LOPSIDED);
+ * OUTSIDE_MARGIN and EDGES_KISSING use an image's box,
  * not its opaque pixels; GROUPING_AMBIGUOUS and SPACING_INCONSISTENT look at declared groups
  * only (the audit also clusters ungrouped blocks by gap).
  */
@@ -18,8 +18,8 @@ export type Severity = "error" | "warn" | "info";
 export interface LiveNode {
   id: string;
   name?: string;
-  layer: "image" | "type" | "render";
-  /** The resolved box, px (the subject's bounds for a render node, when known). */
+  layer: "image" | "type";
+  /** The resolved box, px. */
   rect: Rect;
   /** A text block's ink line rects and their text, px. */
   lines?: Rect[];
@@ -273,7 +273,6 @@ class Live {
   readonly text: LiveNode[];
   readonly reading: LiveNode[];
   readonly images: LiveNode[];
-  readonly renders: LiveNode[];
   readonly blocks: Block[];
 
   constructor(
@@ -289,7 +288,6 @@ class Live {
     this.text = nodes.filter((n) => n.layer === "type" && n.lines?.length);
     this.reading = this.text.filter((n) => !n.decorative && n.size && n.level);
     this.images = nodes.filter((n) => n.layer === "image");
-    this.renders = nodes.filter((n) => n.layer === "render");
     this.blocks = [...this.text, ...this.images].map((n) => ({ id: n.id, name: this.name(n.id), layer: n.layer, rect: this.ink(n), node: n }));
   }
 
@@ -331,7 +329,7 @@ class Live {
   /** The edits that move a node by (dx, dy) px: its stack gap on a stacked axis, else its box. */
   moveEdits(id: string, dx = 0, dy = 0): Edit[] {
     const n = this.nodes.find((x) => x.id === id);
-    if (!n || n.layer === "render") return [];
+    if (!n) return [];
     const out: Edit[] = [];
     const pct = (v: number, size: number) => Math.round((v / size) * 1000) / 10;
     for (const [axis, d, size] of [
@@ -713,7 +711,7 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
   TOO_MANY_ELEMENTS: {
     severity: "warn",
     run: (s) => {
-      const count = s.text.length + s.images.length + s.renders.length;
+      const count = s.text.length + s.images.length;
       if (count <= s.t.blocks) return [];
       return [
         {

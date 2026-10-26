@@ -11,7 +11,6 @@ export function MasterInspector({ node }: { node: Node }) {
   const project = useStudio((s) => s.project)!;
   const readOnly = useStudio((s) => s.readOnly);
   const { makeMaster, makeSlideNode } = useStudio.getState();
-  if (node.layer === "render") return null;
   const master = isMasterNode(project, node.id);
   return (
     <Section title="Master" defaultOpen={master}>

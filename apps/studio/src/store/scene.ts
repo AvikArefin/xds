@@ -1,11 +1,11 @@
 /**
- * The scene loop (architecture §4.2). Blender renders each slide's scene on the server; the
- * browser never draws 3D. This module watches the document and asks for renders of the active
- * slide:
+ * The scene loop (data-models §7.2). Each slide shows a scene of the project's .blend, which
+ * Blender owns and renders on the server; the browser never draws 3D. This module asks for
+ * renders of the active slide whenever its scene changed (another scene picked, the format
+ * resized, Blender saved the file, a screen page changed):
  *
- * - while it changes (a drag, a field, an undo) an EEVEE **preview**, one request at a time and
- *   always for the newest state, so a drag shows a new picture as fast as Blender makes them;
- * - once it has been still for `SETTLE_MS`, the Cycles **final**.
+ * - an EEVEE **preview** at once, one request at a time and always for the newest state;
+ * - once things have been still for `SETTLE_MS`, the **final** with the scene's own engine.
  *
  * Every answer is kept per slide (`scenes`), and the canvas shows the newest picture it has: a
  * stale image while the next one renders, never a blank one. A preview never replaces the final
@@ -13,7 +13,6 @@
  * 2D nodes asks for nothing.
  */
 import type { Project, SceneMeta } from "@xds/protocol";
-import { effectiveBackdrop, effectiveNodes } from "@xds/editor-core";
 import type { SceneQuality } from "../api";
 import { getSlide } from "./model";
 
@@ -21,8 +20,7 @@ import { getSlide } from "./model";
 export const SETTLE_MS = 450;
 
 export interface SceneImage {
-  /** null: a flat backdrop, nothing to draw but its color. */
-  url: string | null;
+  url: string;
   meta: SceneMeta;
   key: string;
   quality: SceneQuality;
@@ -42,31 +40,19 @@ export interface SceneState {
   error: string | null;
 }
 
-/** Everything a slide's scene depends on, as a string: the format size, its backdrop and light,
- *  its camera, its visible render nodes and the objects, materials, assets and screens they use. */
-export function sceneSignature(project: Project, slideId: string): string {
+/** Everything a slide's scene depends on, as a string: the format size, which scene of which
+ *  file it shows, the screens (a scene's screen meshes show them), and `sceneHash`, the hash of
+ *  the scene files and screen pages on disk (a Blender save changes it). */
+export function sceneSignature(project: Project, slideId: string, sceneHash: string): string {
   const slide = getSlide(project, slideId);
   if (!slide) return "";
-  const nodes = effectiveNodes(project, slide).filter((n) => n.layer === "render" && !n.hidden);
-  const objectIds = new Set(nodes.map((n) => (n.layer === "render" ? n.data.object : "")));
-  const objects = (project.objects ?? []).filter((o) => objectIds.has(o.id));
-  const assetIds = new Set(objects.map((o) => o.asset));
-  const materialIds = new Set(objects.map((o) => o.material));
-  const screenIds = new Set(nodes.flatMap((n) => (n.layer === "render" ? Object.values(n.data.screens ?? {}) : [])));
   return JSON.stringify([
     project.format.width,
     project.format.height,
-    effectiveBackdrop(project, slide),
-    project.lighting ?? null,
-    slide.lighting ?? null,
-    slide.camera ?? null,
-    nodes,
-    objects,
-    (project.assets ?? []).filter((a) => assetIds.has(a.id)),
-    (project.materials ?? []).filter((m) => materialIds.has(m.id)),
-    (project.screens ?? []).filter((s) => screenIds.has(s.id)),
-    project.render ?? null,
-    project.brand.colors,
+    slide.blend ?? project.blend ?? null,
+    slide.scene,
+    project.screens ?? [],
+    sceneHash,
   ]);
 }
 
@@ -74,16 +60,23 @@ export const emptyScene = (sig = ""): SceneState => ({ image: null, sig, renderi
 
 /** The loop's view of the store: what it reads and the two writes it makes. */
 export interface SceneHost {
-  get(): { project: Project | null; activeSlideId: string; gesturing: boolean; readOnly: boolean; scenes: Record<string, SceneState> };
+  get(): {
+    project: Project | null;
+    activeSlideId: string;
+    sceneHash: string;
+    gesturing: boolean;
+    readOnly: boolean;
+    scenes: Record<string, SceneState>;
+  };
   patch(slideId: string, patch: Partial<SceneState>): void;
   render(body: { slideId: string; quality: SceneQuality; project: Project }): Promise<
-    { superseded: true } | { superseded?: false; key: string; url: string | null; meta: SceneMeta; quality: SceneQuality }
+    { superseded: true } | { superseded?: false; key: string; url: string; meta: SceneMeta; quality: SceneQuality }
   >;
 }
 
 /** Wait until the browser has the image, so swapping it in never flashes. */
-async function preload(url: string | null): Promise<void> {
-  if (!url || typeof Image === "undefined") return;
+async function preload(url: string): Promise<void> {
+  if (typeof Image === "undefined") return;
   const img = new Image();
   img.src = url;
   try {
@@ -101,7 +94,7 @@ export function createSceneLoop(host: SceneHost) {
   const current = () => {
     const s = host.get();
     if (!s.project || !s.activeSlideId) return null;
-    return { project: s.project, slideId: s.activeSlideId, sig: sceneSignature(s.project, s.activeSlideId) };
+    return { project: s.project, slideId: s.activeSlideId, sig: sceneSignature(s.project, s.activeSlideId, s.sceneHash) };
   };
 
   const ask = async (quality: SceneQuality) => {
@@ -138,7 +131,7 @@ export function createSceneLoop(host: SceneHost) {
   };
 
   /** Call after every store change: when the active slide's scene changed, a preview now and
-   *  the final once the document is still. Anything else (selection, text, 2D) asks for nothing. */
+   *  the final once things are still. Anything else (selection, text, 2D) asks for nothing. */
   const update = () => {
     const c = current();
     if (!c) return;

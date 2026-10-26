@@ -1,74 +1,51 @@
+/**
+ * The Scene mode's side panel: the scenes of the project's .blend files (pick one to show it on
+ * the active slide) and adding a model to the slide's scene. Everything else about the scene is
+ * done in Blender.
+ */
 import { useRef, useState } from "react";
-import type { SceneObject } from "@xds/protocol";
-import { nodesOf, useActiveSlide, useStudio } from "../../store";
 import { api, type LibraryModel } from "../../api";
+import { useActiveSlide, useStudio } from "../../store";
 import { addLibraryModel, importModel } from "../commands";
 import { Icon } from "../Icon";
-import { IconButton, ListRow, Menu, MenuItem } from "../ui";
-import { NodeRow } from "./LayerList";
-
-const SHAPES: SceneObject["kind"][] = ["box", "sphere", "cylinder", "torus", "plane"];
+import { ListRow, Menu, MenuItem } from "../ui";
 
 export function ScenePanel() {
   const slide = useActiveSlide();
   const project = useStudio((s) => s.project)!;
-  const selectedIds = useStudio((s) => s.selectedIds);
-  const locked = useStudio((s) => s.locked);
+  const files = useStudio((s) => s.sceneFiles);
   const readOnly = useStudio((s) => s.readOnly);
-  const { select, deleteSelection, addShape, addObjectToSlide } = useStudio.getState();
+  const { setSlideScene, loadScenes } = useStudio.getState();
   const fileRef = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState<LibraryModel[] | null>(null);
-  const nodes = nodesOf(slide).filter((n) => n.layer === "render");
-  const onSlide = new Set(nodes.map((n) => (n.layer === "render" ? n.data.object : "")));
-  const offSlide = (project.objects ?? []).filter((o) => !onSlide.has(o.id));
+  const blend = slide?.blend ?? project.blend ?? null;
 
   return (
     <div className="side-panel">
       <div className="panel-head">
-        <span className="panel-title">3D objects</span>
-        <span className="muted small">{nodes.length} on this slide</span>
+        <span className="panel-title">Scenes</span>
+        <button type="button" className="link-btn" title="Read the scene files again" onClick={() => void loadScenes()}>
+          Reload
+        </button>
       </div>
-      <ul className="node-list">
-        {nodes.map((n) => (
-          <NodeRow
-            key={n.id}
-            node={n}
-            selected={selectedIds.includes(n.id)}
-            locked={!!locked[n.id]}
-            onSelect={(e) => select([n.id], { toggle: e.shiftKey || e.metaKey })}
-            extra={
-              !readOnly ? (
-                <IconButton
-                  icon="x"
-                  title="Remove from this slide"
-                  size={12}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    select([n.id]);
-                    deleteSelection();
-                  }}
-                />
-              ) : null
-            }
-          />
-        ))}
-        {!nodes.length && <li className="muted small pad">No 3D object on this slide.</li>}
-      </ul>
-      {offSlide.length > 0 && (
-        <>
-          <div className="panel-sub">In the project, not on this slide</div>
+      {files === null && <div className="muted small pad">Reading the scene files…</div>}
+      {files?.map((f) => (
+        <div key={f.blend}>
+          <div className="panel-sub mono">{f.blend}</div>
           <ul className="node-list">
-            {offSlide.map((o) => (
+            {f.scenes.map((sc) => (
               <ListRow
-                key={o.id}
-                label={o.name}
-                title={`${o.kind} · not on this slide`}
-                actions={<IconButton icon="plus" title="Add to this slide" size={12} disabled={readOnly} onClick={() => addObjectToSlide(o.id)} />}
+                key={sc.name}
+                label={sc.name}
+                selected={!!slide && f.blend === blend && sc.name === slide.scene}
+                title={`${sc.slides.length ? `on ${sc.slides.join(", ")}` : "on no slide"} · click to show it on this slide`}
+                onClick={() => !readOnly && f.blend === blend && setSlideScene(sc.name)}
+                actions={<span className="muted small">{sc.slides.join(", ")}</span>}
               />
             ))}
           </ul>
-        </>
-      )}
+        </div>
+      ))}
       <div className="panel-foot">
         <input
           ref={fileRef}
@@ -86,19 +63,19 @@ export function ScenePanel() {
             <button
               type="button"
               className="btn small block"
-              disabled={readOnly}
+              disabled={readOnly || !slide}
               onClick={() => {
                 if (!library) api.library().then((r) => setLibrary(r.models), () => setLibrary([]));
                 toggle();
               }}
             >
-              <Icon name="upload" size={12} /> Add model…
+              <Icon name="upload" size={12} /> Add model to this scene…
             </button>
           )}
         >
           {(close) => (
             <>
-              <div className="menu-label">Library</div>
+              <div className="menu-label">Library (linked)</div>
               {library === null && <div className="menu-note">Loading…</div>}
               {library?.map((m) => (
                 <MenuItem
@@ -124,28 +101,7 @@ export function ScenePanel() {
             </>
           )}
         </Menu>
-        <Menu
-          trigger={(toggle) => (
-            <button type="button" className="btn small block" disabled={readOnly} onClick={toggle}>
-              <Icon name="plus" size={12} /> Add shape…
-            </button>
-          )}
-        >
-          {(close) =>
-            SHAPES.map((k) => (
-              <MenuItem
-                key={k}
-                onClick={() => {
-                  addShape(k);
-                  close();
-                }}
-              >
-                {k[0].toUpperCase() + k.slice(1)}
-              </MenuItem>
-            ))
-          }
-        </Menu>
-        <div className="muted small">Drag an object to move it; drag the canvas: left orbit · right pan · scroll size · L+drag light.</div>
+        <div className="muted small">The model lands at the scene's origin; place it, light it and frame it in Blender.</div>
       </div>
     </div>
   );

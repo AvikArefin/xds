@@ -1,6 +1,6 @@
 /**
  * The few color helpers the editor needs, without a color library: WCAG contrast (to pick a
- * default text color against the backdrop) and CSS color → `#rrggbb` (for measure()).
+ * default text color against a background) and CSS color → `#rrggbb` (for measure()).
  */
 
 const HEX6 = /^#([0-9a-fA-F]{6})$/;

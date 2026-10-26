@@ -387,54 +387,6 @@
   background: var(--accent);
 }
 
-/* --- Scene mode: objects picked by the hulls Blender reports (Overlay3D) --- */
-.overlay.scene-interact {
-  cursor: grab;
-}
-.overlay.scene-interact:active {
-  cursor: grabbing;
-}
-.scene-outlines {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  overflow: visible;
-}
-.scene-outlines path {
-  fill: none;
-  stroke-linejoin: round;
-}
-.scene-outlines .obj-hover {
-  stroke: rgba(76, 154, 255, 0.6);
-  stroke-width: 1;
-}
-.scene-outlines .obj-selected {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-.scene-outlines .obj-selected.locked {
-  stroke: var(--text-muted);
-  stroke-dasharray: 4 3;
-}
-/* the drag's immediate feedback, while the preview renders */
-.scene-outlines .obj-ghost {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
-  fill: rgba(76, 154, 255, 0.08);
-}
-.obj-label {
-  position: absolute;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: #fff;
-  font-size: 10px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 /* what the scene picture is: final, preview, older, rendering, failed */
 .scene-status {
   position: absolute;

@@ -2,7 +2,7 @@ import { LAYER_LABELS, type Layer } from "@xds/protocol";
 import { layerOrder, useStudio, type Mode } from "../store";
 import { EditableStage } from "./canvas/EditableStage";
 import { AlignBar } from "./inspectors/NodeInspectors";
-import { IconButton, Segmented } from "./ui";
+import { IconButton } from "./ui";
 
 const KEY: Record<Mode, string> = { present: "1", type: "2", image: "3", render: "4" };
 
@@ -10,7 +10,6 @@ export function StageToolbar() {
   const mode = useStudio((s) => s.mode);
   const snap = useStudio((s) => s.snap);
   const showGuides = useStudio((s) => s.showGuides);
-  const transformMode = useStudio((s) => s.transformMode);
   const st = useStudio.getState();
   const layers = [...layerOrder()].reverse() as Layer[]; // front → back
 
@@ -27,19 +26,11 @@ export function StageToolbar() {
         ))}
       </div>
       {mode === "render" && (
-        <>
-          <Segmented
-            value={transformMode}
-            onChange={st.setTransformMode}
-            options={[
-              { value: "translate", label: "Move", title: "Dragging an object moves it on the canvas (M)" },
-              { value: "rotate", label: "Turn", title: "Dragging an object turns it: sideways spins it, up and down tilts it (R)" },
-              { value: "scale", label: "Size", title: "Dragging an object up or down sizes it on the canvas (S)" },
-            ]}
-          />
-        </>
+        <button type="button" className="btn small" title="Change this slide's scene in Blender; save there and it re-renders here" onClick={() => void st.openInBlender()}>
+          Open in Blender
+        </button>
       )}
-      {mode !== "present" && (
+      {mode !== "present" && mode !== "render" && (
         <>
           <IconButton icon="magnet" title="Snap (hold Alt to invert)" active={snap} onClick={st.toggleSnap} />
           <IconButton icon="grid" title="Guides (G)" active={showGuides} onClick={st.toggleGuides} />

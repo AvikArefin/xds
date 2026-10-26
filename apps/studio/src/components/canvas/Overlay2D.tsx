@@ -37,7 +37,7 @@ import { SnapLinesOverlay } from "./Overlays";
 import { GroupOverlay } from "./GroupOverlay";
 import { RelationsOverlay } from "./RelationsOverlay";
 
-type BoxNode = Exclude<Node, { layer: "render" }>;
+type BoxNode = Node;
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -70,7 +70,7 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
   const layout = useStudio((s) => s.layout);
 
   const project = useStudio((s) => s.project);
-  const all = slideNodes(project, slide).filter((n): n is BoxNode => n.layer !== "render");
+  const all: BoxNode[] = slideNodes(project, slide);
   const layerHidden = useStudio((s) => s.hiddenLayers.includes(layer));
   // a layer switched off on the canvas can't be clicked or marquee-selected
   const layerNodes = layerHidden ? [] : all.filter((n) => n.layer === layer);
@@ -406,7 +406,7 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
           targetRect={(n) => rectOf(n)}
           label={(id) => {
             const n = all.find((x) => x.id === id);
-            return n ? nodeLabel(n, project) : id;
+            return n ? nodeLabel(n) : id;
           }}
           W={W}
           H={H}

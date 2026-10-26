@@ -1,6 +1,6 @@
 /**
- * <SlideStage> draws one slide at the format's native pixel size: the scene (the backdrop and
- * the 3D, as Blender rendered them), then 2D images and ornaments, then type. The editor wraps
+ * <SlideStage> draws one slide at the format's native pixel size: the scene (the slide's
+ * Blender scene, as Blender rendered it), then 2D images and ornaments, then type. The editor wraps
  * it in a CSS-scaled container and adds handles; the /render page draws it bare. Both use this
  * component, so they cannot disagree on anything the browser draws.
  */
@@ -9,8 +9,6 @@ import type { ImageNode, Layer, Project, TypeNode } from "@xds/protocol";
 import { LAYERS } from "@xds/protocol";
 import {
   boxToPx,
-  colorHexOf,
-  effectiveBackdrop,
   effectiveNodes,
   fallbackGuide,
   hasRelations,
@@ -55,8 +53,8 @@ export interface SlideStageProps {
   hash?: string;
   /** The format guide from /api/project (type band defaults); derived locally when absent. */
   guide?: Guide | null;
-  /** The rendered scene's image URL (null: a flat backdrop; undefined: not rendered yet). */
-  sceneUrl?: string | null;
+  /** The rendered scene's image URL (undefined: not rendered yet). */
+  sceneUrl?: string;
   /** Layers to show (default: all). Hidden layers stay mounted (CSS visibility), so nothing reloads. */
   visibleLayers?: Layer[];
   /** Layers to mount at all (default: all). `xds measure` mounts only "type". */
@@ -138,8 +136,10 @@ export function SlideStage(props: SlideStageProps) {
     onLayoutRef.current?.(placements);
   }, [placements]);
 
-  // the backdrop's color: under the scene image, and what the default text color reads against
-  const bg = slide ? colorHexOf(project, effectiveBackdrop(project, slide).color) : null;
+  // The scene's colors are Blender's, known only from its picture: a text or shape without a
+  // color takes the brand's "ink" (or the color that reads best on white); the audit checks
+  // the contrast against the real pixels.
+  const bg = null;
 
   // status reporting
   const onStatus = props.onStatus;
@@ -184,7 +184,7 @@ export function SlideStage(props: SlideStageProps) {
                 }}
               >
                 {!mounted.has(layer) ? null : layer === "render" ? (
-                  <SceneLayer width={width} height={height} color={bg} url={props.sceneUrl} waitForImage={mode === "render"} />
+                  <SceneLayer width={width} height={height} url={props.sceneUrl} waitForImage={mode === "render"} />
                 ) : layer === "image" ? (
                   <ImageLayer
                     nodes={byLayer.image}

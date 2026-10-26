@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Project, RenderNode, TypeNode } from "@xds/protocol";
+import type { Project, TypeNode } from "@xds/protocol";
 import {
   addNode,
   updateNodes,
@@ -16,41 +16,34 @@ import {
   freshId,
   moveSlide,
   nudgeNodes,
-  nudgePose,
   pasteNodes,
   placeInMargin,
   removeNodes,
   reorderInLayer,
-  setRenderPose,
 } from "./nodes";
 
 const guide = { width: 1080, height: 1350, u: 8, margins: { top: 64, right: 64, bottom: 64, left: 64 } };
 
 function project(): Project {
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     id: "p",
     name: "P",
     format: { preset: "instagram-portrait", width: 1080, height: 1350 },
     brand: { colors: [{ name: "paper", hex: "#ffffff" }], typography: {} },
-    backdrop: { kind: "solid", color: "paper" },
-    objects: [{ id: "bottle", name: "Bottle", kind: "model", asset: "bottle", pose: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }],
+    blend: "scene.blend",
     slides: [
       {
         id: "s1",
+        scene: "s1",
         nodes: [
           { id: "bg", layer: "image", box: { x: 0, y: 0, w: 100, h: 100 }, data: { shape: "rect", stroke: { width: 0.5 } } },
           { id: "title", layer: "type", box: { x: 10, y: 10, w: 50, h: 10 }, data: { text: "Hi", role: "headline" } },
-          {
-            id: "obj",
-            layer: "render",
-            data: { object: "bottle", parts: { Lid: { rotate: [-15, 0, 0] } }, animation: { clip: "open", time: 1 }, screens: { Screen: "home" } },
-          },
           { id: "sub", layer: "type", box: { x: 10, y: 25, w: 50, h: 5 }, data: { text: "Sub", role: "body" } },
           { id: "cta", layer: "type", box: { x: 10, y: 80, w: 30, h: 5 }, data: { text: "Buy", role: "body" } },
         ],
       },
-      { id: "s2", nodes: [] },
+      { id: "s2", scene: "s2", blend: "scenes/s2.blend", nodes: [] },
     ],
   };
 }
@@ -71,21 +64,12 @@ describe("duplicateNodes", () => {
     const p = project();
     const r = duplicateNodes(p, "s1", ["title"]);
     expect(r.ids).toEqual(["title-2"]);
-    expect(ids(r.project)).toEqual(["bg", "title", "title-2", "obj", "sub", "cta"]);
+    expect(ids(r.project)).toEqual(["bg", "title", "title-2", "sub", "cta"]);
     const copy = findNode(r.project, "title-2")!.node as TypeNode;
     expect(copy.box.x).toBe(12);
     expect(copy.data).toEqual((p.slides[0].nodes![1] as TypeNode).data);
     expect(copy.data).not.toBe((p.slides[0].nodes![1] as TypeNode).data);
-    expect(p.slides[0].nodes!.length).toBe(5); // input untouched
-  });
-
-  it("duplicates a render node with a copy of its object and keeps parts/screens", () => {
-    const r = duplicateNodes(project(), "s1", ["obj"]);
-    const copy = findNode(r.project, r.ids[0])!.node as RenderNode;
-    expect(copy.data.object).toBe("bottle-2");
-    expect(r.project.objects!.map((o) => o.id)).toEqual(["bottle", "bottle-2"]);
-    expect(copy.data.parts).toEqual({ Lid: { rotate: [-15, 0, 0] } });
-    expect(copy.data.pose!.position).toEqual([0.1, 0, 0]);
+    expect(p.slides[0].nodes!.length).toBe(4); // input untouched
   });
 
   it("gives every copy a project-unique id", () => {
@@ -130,13 +114,13 @@ describe("addNode / placeInMargin", () => {
 describe("reorderInLayer", () => {
   it("moves a node within its layer and keeps other layers' slots", () => {
     const p = reorderInLayer(project(), "s1", "cta", "back");
-    expect(ids(p)).toEqual(["bg", "cta", "obj", "title", "sub"]);
+    expect(ids(p)).toEqual(["bg", "cta", "title", "sub"]);
   });
 
   it("forward / backward / index", () => {
-    expect(ids(reorderInLayer(project(), "s1", "title", "forward"))).toEqual(["bg", "sub", "obj", "title", "cta"]);
-    expect(ids(reorderInLayer(project(), "s1", "sub", "backward"))).toEqual(["bg", "sub", "obj", "title", "cta"]);
-    expect(ids(reorderInLayer(project(), "s1", "title", 2))).toEqual(["bg", "sub", "obj", "cta", "title"]);
+    expect(ids(reorderInLayer(project(), "s1", "title", "forward"))).toEqual(["bg", "sub", "title", "cta"]);
+    expect(ids(reorderInLayer(project(), "s1", "sub", "backward"))).toEqual(["bg", "sub", "title", "cta"]);
+    expect(ids(reorderInLayer(project(), "s1", "title", 2))).toEqual(["bg", "sub", "cta", "title"]);
   });
 
   it("is a no-op at the end", () => {
@@ -152,21 +136,6 @@ describe("nudge", () => {
     expect(box.x).toBeCloseTo(11, 5);
     expect(box.y).toBeCloseTo(9, 5);
   });
-
-  it("moves render nodes in meters and keeps parts/animation/screens", () => {
-    const p = nudgePose(project(), "s1", ["obj"], [0.01, 0, -0.1]);
-    const n = findNode(p, "obj")!.node as RenderNode;
-    expect(n.data.pose!.position).toEqual([0.01, 0, -0.1]);
-    expect(n.data.parts).toEqual({ Lid: { rotate: [-15, 0, 0] } });
-    expect(n.data.animation).toEqual({ clip: "open", time: 1 });
-    expect(n.data.screens).toEqual({ Screen: "home" });
-  });
-
-  it("setRenderPose merges over the effective pose", () => {
-    const p = setRenderPose(project(), "s1", "obj", { rotation: [0, 45, 0] });
-    const n = findNode(p, "obj")!.node as RenderNode;
-    expect(n.data.pose).toEqual({ position: [0, 0, 0], rotation: [0, 45, 0], scale: [1, 1, 1] });
-  });
 });
 
 describe("slides and removal", () => {
@@ -179,19 +148,18 @@ describe("slides and removal", () => {
     expect(one.slides.map((s) => s.id)).toEqual(["s1"]);
   });
 
-  it("a new slide stands in front of the backdrop of the slide it follows", () => {
+  it("a new slide shows the Blender scene of the slide it follows", () => {
     const p = project();
-    p.slides[0].backdrop = { kind: "sweep" };
     const a = addSlide(p, "s1");
     const added = a.project.slides.find((s) => s.id === a.id)!;
     expect(added.nodes).toEqual([]);
-    expect(added.backdrop).toEqual({ kind: "sweep" });
-    expect(added.backdrop).not.toBe(p.slides[0].backdrop); // a copy
-    expect(addSlide(p, "s2").project.slides[2].backdrop).toBeUndefined(); // s2 shows the project's
+    expect([added.scene, added.blend]).toEqual(["s1", undefined]);
+    const b = addSlide(p, "s2").project.slides[2];
+    expect([b.scene, b.blend]).toEqual(["s2", "scenes/s2.blend"]);
   });
 
   it("removes nodes", () => {
-    expect(ids(removeNodes(project(), "s1", ["title", "cta"]))).toEqual(["bg", "obj", "sub"]);
+    expect(ids(removeNodes(project(), "s1", ["title", "cta"]))).toEqual(["bg", "sub"]);
   });
 });
 
@@ -233,43 +201,22 @@ describe("copy and paste", () => {
     const copy = findNode(r.project, "title-2")!.node as TypeNode;
     expect(copy.box).toEqual({ x: 10, y: 10, w: 50, h: 10 });
     expect((findNode(r.project, "note-2")!.node as TypeNode).layout?.stack).toBeUndefined(); // "sub" is not on s2
-    expect(ids(r.project, 0)).toEqual(["bg", "title", "obj", "sub", "cta", "note"]); // the source is untouched
-  });
-
-  it("pastes a render node sharing its object, and copies the object when it is already there", () => {
-    const p = project();
-    const obj = findNode(p, "obj")!.node;
-    const other = pasteNodes(p, "s2", [obj]);
-    expect((findNode(other.project, other.ids[0])!.node as RenderNode).data.object).toBe("bottle");
-    expect(other.project.objects!.length).toBe(1);
-    const same = pasteNodes(p, "s1", [obj]);
-    const n = findNode(same.project, same.ids[0])!.node as RenderNode;
-    expect(n.data.object).toBe("bottle-2");
-    expect(n.data.parts).toEqual({ Lid: { rotate: [-15, 0, 0] } });
-    expect(same.project.objects!.map((o) => o.id)).toEqual(["bottle", "bottle-2"]);
-  });
-
-  it("skips a render node whose object is gone", () => {
-    const p = project();
-    const r = pasteNodes({ ...p, objects: [] }, "s2", [findNode(p, "obj")!.node, findNode(p, "cta")!.node]);
-    expect(r.ids).toEqual(["cta-2"]);
+    expect(ids(r.project, 0)).toEqual(["bg", "title", "sub", "cta", "note"]); // the source is untouched
   });
 
   it("duplicates a slide right after the original with fresh ids and the same layout", () => {
     const p = stacked();
     p.slides[0].name = "Cover";
-    p.slides[0].camera = { mode: "frame", yaw: 10 };
     p.slides[0].exceptions = [{ rule: "CROWDED", reason: "x" }];
     const r = duplicateSlide(p, p.slides[0], "s1");
     expect(r.id).toBe("s3");
     expect(r.project.slides.map((s) => s.id)).toEqual(["s1", "s3", "s2"]);
     const copy = r.project.slides[1];
     expect(copy.name).toBe("Cover copy");
-    expect(copy.camera).toEqual({ mode: "frame", yaw: 10 });
+    expect(copy.scene).toBe("s1");
     expect(copy.exceptions).toBeUndefined();
-    expect(ids(r.project, 1)).toEqual(["bg-2", "title-2", "obj-2", "sub-2", "cta-2", "note-2"]);
+    expect(ids(r.project, 1)).toEqual(["bg-2", "title-2", "sub-2", "cta-2", "note-2"]);
     expect((findNode(r.project, "note-2")!.node as TypeNode).layout?.stack).toEqual({ below: "sub-2", gap: 2 });
-    expect((findNode(r.project, "obj-2")!.node as RenderNode).data.object).toBe("bottle");
     expect((findNode(r.project, "title-2")!.node as TypeNode).box).toEqual({ x: 10, y: 10, w: 50, h: 10 });
     expect(duplicateSlide(p, p.slides[1]).project.slides.map((s) => s.id)).toEqual(["s1", "s2", "s3"]);
   });
@@ -279,9 +226,9 @@ describe("master nodes", () => {
   it("shows master nodes first on every slide unless a slide leaves them off", () => {
     const p = moveToMaster(project(), "s1", "bg");
     expect(p.master?.nodes?.map((n) => n.id)).toEqual(["bg"]);
-    expect(ids(p)).toEqual(["title", "obj", "sub", "cta"]);
+    expect(ids(p)).toEqual(["title", "sub", "cta"]);
     expect(effectiveNodes(p, p.slides[1]).map((n) => n.id)).toEqual(["bg"]);
-    expect(effectiveNodes(p, p.slides[0]).map((n) => n.id)).toEqual(["bg", "title", "obj", "sub", "cta"]);
+    expect(effectiveNodes(p, p.slides[0]).map((n) => n.id)).toEqual(["bg", "title", "sub", "cta"]);
     expect(effectiveNodes(p, { ...p.slides[1], master: false })).toEqual([]);
     expect(effectiveNodes(p, { ...p.slides[1], master: ["bg"] })).toEqual([]);
   });

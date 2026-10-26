@@ -1,6 +1,6 @@
 /**
- * Commands that change project files on the server (models/import, models/library, fonts/fetch, layouts/apply).
- * They need a saved document: save first, run, then reload from disk.
+ * Commands that change project files on the server (models into a scene's .blend, fonts/fetch,
+ * layouts/apply). They need a saved document: save first, run, then reload from disk.
  */
 import { api, type LayoutMode, type LibraryModel } from "../api";
 import { useStudio } from "../store";
@@ -42,45 +42,37 @@ export async function applyLayout(id: string, mode: LayoutMode) {
   s.notify(rep.notes.length ? "warning" : "success", `${parts.join(" · ")}.${rep.notes.length ? ` ${rep.notes[0]}` : ""}`);
 }
 
-/** Put a library model on this slide: the project references it once, then reuses its object. */
+/** Link a library model into the active slide's Blender scene (never copied); pose it in Blender. */
 export async function addLibraryModel(model: LibraryModel) {
   const st = useStudio.getState();
-  const slide = st.activeSlideId;
-  const project = st.project;
-  const asset = project?.assets?.find((a) => a.path === model.path);
-  const existing = asset && project?.objects?.find((o) => o.asset === asset.id);
-  if (existing) st.addObjectToSlide(existing.id);
-  else if (!(await serverCommand("Adding a model", () => api.addLibraryModel(model.id, { slide })))) return;
-  const s = useStudio.getState();
-  if (s.mode !== "render") s.setMode("render");
-  const id = existing?.id ?? model.id;
-  const node = (s.project?.slides.find((x) => x.id === slide)?.nodes ?? []).find((n) => n.layer === "render" && n.data.object === id);
-  if (node) s.select([node.id]);
+  const slide = st.project?.slides.find((x) => x.id === st.activeSlideId);
+  if (!slide) return;
+  const r = await serverCommand("Adding a model", () => api.addLibraryModel(model.id, slide.scene, { name: model.name }));
+  if (r)
+    useStudio
+      .getState()
+      .notify("success", `${model.name} is in scene “${slide.scene}”, at the origin as “${r.result.object}”. Place it in Blender.`);
 }
 
+/** Import a model file into the active slide's Blender scene (kept in assets/models/). */
 export async function importModel(file: File) {
   const st = useStudio.getState();
+  const slide = st.project?.slides.find((x) => x.id === st.activeSlideId);
+  if (!slide) return;
   const base = file.name.replace(/\.[^.]+$/, "");
   const id = await st.ask({
     title: "Add model",
-    message: `${file.name} is converted to .glb, checked against the model conventions and placed on this slide.`,
-    label: "Object id",
+    message: `${file.name} is converted to .glb, checked against the model conventions, kept in assets/models/ and imported into scene “${slide.scene}”.`,
+    label: "Model id",
     value: base.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "model",
     confirm: "Add model",
   });
   if (!id) return;
-  const slide = st.activeSlideId;
-  const r = await serverCommand("Adding a model", () => api.importModel(file, id, { name: base, slide }));
+  const r = await serverCommand("Adding a model", () => api.importModel(file, id, slide.scene, { name: base }));
   if (!r) return;
-  const warnings = r.result?.warnings ?? [];
+  const warnings = (r.result?.warnings as string[] | undefined) ?? [];
   if (warnings.length) useStudio.getState().notify("warning", `Model added with warnings: ${warnings.join("; ")}`);
-  else useStudio.getState().notify("success", `Added model “${id}”.`);
-  const s = useStudio.getState();
-  if (s.mode !== "render") s.setMode("render");
-  const node = (s.project?.slides.find((x) => x.id === slide)?.nodes ?? []).find(
-    (n) => n.layer === "render" && n.data.object === id,
-  );
-  if (node) useStudio.getState().select([node.id]);
+  else useStudio.getState().notify("success", `Added “${id}” to scene “${slide.scene}”. Place it in Blender.`);
 }
 
 export async function fetchFont() {

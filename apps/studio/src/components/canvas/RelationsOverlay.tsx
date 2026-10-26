@@ -11,7 +11,7 @@ import { pinnedEdgeValue, relationLabel, relationsOf, type Edge, type LayoutPlac
 import { boxPx, nodeLabel, slideNodes, useActiveSlide, useStudio } from "../../store";
 import { Icon } from "../Icon";
 
-type BoxNode = Exclude<Node, { layer: "render" }>;
+type BoxNode = Node;
 const TICK = 10;
 
 function edgeOf(r: { x: number; y: number; w: number; h: number }, edge: AlignTo["edge"]): number {
@@ -37,7 +37,7 @@ export function RelationsOverlay({ ids, W, H, zoom }: { ids: string[]; W: number
   const guide = useStudio((s) => s.guide);
   const u = guide?.u ?? 8;
   const project = useStudio((s) => s.project);
-  const nodes = slideNodes(project, slide).filter((n): n is BoxNode => n.layer !== "render");
+  const nodes: BoxNode[] = slideNodes(project, slide);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const els: JSX.Element[] = [];
   const chips: { key: string; x: number; y: number; r: Relation; id: string }[] = [];
@@ -130,7 +130,7 @@ export function RelationsOverlay({ ids, W, H, zoom }: { ids: string[]; W: number
   if (!els.length && !chips.length) return null;
   const name = (nid: string) => {
     const x = byId.get(nid);
-    return x ? nodeLabel(x, project) : nid;
+    return x ? nodeLabel(x) : nid;
   };
   return (
     <>

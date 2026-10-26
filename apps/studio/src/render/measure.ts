@@ -2,11 +2,11 @@
  * measure(): the geometry the audit reads (data-models §5.1). The browser laid the 2D out, so
  * the browser measures it:
  * - 2D nodes: DOM bounds after rotation; type lines from Range.getClientRects merged per visual
- *   line, with the ink extent from canvas text metrics; the computed style; overflow;
- * - render nodes: where the scene renderer says each one landed (its scene meta), when given.
+ *   line, with the ink extent from canvas text metrics; the computed style; overflow.
+ * The scene's own pixels are the audit's (Python reads them from the scene layer's PNG).
  * `layers`, `backgroundOnly` and `slidePng` are filled in by Python.
  */
-import type { MeasuredNode, MeasuredStyle, Project, SceneMeta, SlideMeasure, TypeNode } from "@xds/protocol";
+import type { MeasuredNode, MeasuredStyle, Project, SlideMeasure, TypeNode } from "@xds/protocol";
 import { effectiveNodes } from "@xds/editor-core";
 import { boxToPx, hasTreatment, transformedCorners, treatedExtent, type Point } from "@xds/editor-core";
 import { toHex } from "../stage/color";
@@ -74,7 +74,7 @@ function measureType(node: TypeNode, el: HTMLElement, origin: DOMRect, project: 
 
 // --- all ----------------------------------------------------------------------------------
 
-export async function measure(handle: StageHandle, project: Project, slideId: string, scene?: SceneMeta | null): Promise<SlideMeasure> {
+export async function measure(handle: StageHandle, project: Project, slideId: string): Promise<SlideMeasure> {
   const slide = project.slides.find((s) => s.id === slideId)!;
   const width = project.format.width;
   const height = project.format.height;
@@ -84,11 +84,6 @@ export async function measure(handle: StageHandle, project: Project, slideId: st
 
   for (const node of effectiveNodes(project, slide)) {
     if (node.hidden) continue;
-    if (node.layer === "render") {
-      const at = scene?.nodes?.[node.id];
-      if (at) nodes.push({ id: node.id, layer: "render", box: rect(r2(at.rect.x), r2(at.rect.y), r2(at.rect.w), r2(at.rect.h)) });
-      continue;
-    }
     const el = root.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`);
     if (!el) continue;
     const b = el.getBoundingClientRect();

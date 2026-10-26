@@ -40,7 +40,7 @@ export function PresentPanel() {
             <ListRow
               key={l}
               label={LAYER_LABELS[l]}
-              title={l === "render" ? "The scene: backdrop and 3D, rendered by Blender · double-click to edit" : "Double-click to edit this layer"}
+              title={l === "render" ? "The scene: the slide's Blender scene, rendered by Blender · double-click to open it" : "Double-click to edit this layer"}
               hidden={!shown}
               onDoubleClick={() => setMode(l)}
               actions={

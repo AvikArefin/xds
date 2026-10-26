@@ -1,45 +1,12 @@
 /** Read-only helpers over the document (no store access). */
-import type {
-  Box,
-  FrameCamera,
-  FreeCamera,
-  Layer,
-  Lighting,
-  Node,
-  Project,
-  RenderNode,
-  Slide,
-  TypeNode,
-} from "@xds/protocol";
+import type { Box, Layer, Node, Project, Slide, TypeNode } from "@xds/protocol";
 import { LAYERS, isShape } from "@xds/protocol";
-import { colorHexOf, effectiveBackdrop, effectiveNodes, effectiveSize } from "@xds/editor-core";
+import { effectiveNodes, effectiveSize } from "@xds/editor-core";
 import type { GuideJson, Level } from "./types";
-
-export const LIGHTING_DEFAULTS: Required<Omit<Lighting, "tint">> & { tint?: string } = {
-  look: "softbox",
-  angle: 35,
-  elevation: 30,
-  brightness: 0,
-};
-
-export const FRAME_DEFAULTS: Required<FrameCamera> = {
-  mode: "frame",
-  x: 50,
-  y: 55,
-  height: 55,
-  yaw: 25,
-  pitch: 12,
-  fov: 30,
-};
 
 /** The layers back to front (fixed: the scene, then 2D, then type). */
 export function layerOrder(): Layer[] {
   return LAYERS;
-}
-
-/** The slide's backdrop color, `#rrggbb` (a sweep's wall color), or null for an unknown token. */
-export function backdropHex(p: Project, slide: Slide | null): string | null {
-  return colorHexOf(p, effectiveBackdrop(p, slide).color);
 }
 
 export function getSlide(p: Project | null, id: string | null | undefined): Slide | null {
@@ -58,24 +25,10 @@ export function slideNodes(p: Project | null, slide: Slide | null): Node[] {
   return effectiveNodes(p, slide);
 }
 
-export function nodeLabel(n: Node, p?: Project | null): string {
+export function nodeLabel(n: Node): string {
   if (n.name) return n.name;
   if (n.layer === "type") return (n as TypeNode).data.text.split("\n")[0].slice(0, 40) || n.id;
-  if (n.layer === "render") {
-    const obj = p?.objects?.find((o) => o.id === (n as RenderNode).data.object);
-    return obj?.name ?? n.id;
-  }
   return isShape(n.data) ? n.data.shape : n.data.asset;
-}
-
-export function effectiveLighting(p: Project, slide: Slide | null): typeof LIGHTING_DEFAULTS {
-  return { ...LIGHTING_DEFAULTS, ...(p.lighting ?? {}), ...(slide?.lighting ?? {}) };
-}
-
-export function effectiveCamera(slide: Slide | null): Required<FrameCamera> | FreeCamera {
-  const c = slide?.camera;
-  if (c && c.mode === "free") return c as FreeCamera;
-  return { ...FRAME_DEFAULTS, ...((c as FrameCamera | undefined) ?? {}), mode: "frame" };
 }
 
 export function colorHex(p: Project, token: string | undefined): string | undefined {

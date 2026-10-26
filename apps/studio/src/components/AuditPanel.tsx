@@ -180,7 +180,7 @@ export function AuditPanel() {
           </ul>
         </>
       )}
-      {!report && !readOnly && !auditing && <div className="muted small pad">Run the audit to check layout, type, contrast and lighting.</div>}
+      {!report && !readOnly && !auditing && <div className="muted small pad">Run the audit to check layout, type, spacing and contrast.</div>}
     </div>
   );
 }
