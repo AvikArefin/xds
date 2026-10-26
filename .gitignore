@@ -23,3 +23,5 @@ xds/library/fonts/
 xds/library/models/*/model.blend
 xds/library/models/*/.model-building.blend
 *.blend1
+
+xds-showcase.mp4
