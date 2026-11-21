@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Finding } from "@xds/protocol";
+import { getSlide, nodesOf } from "../store/model";
 import { useStudio } from "../store";
 import { Icon } from "./Icon";
 import { IconButton } from "./ui";
@@ -8,6 +9,7 @@ const SEV_ICON = { error: "error", warn: "warn", info: "info" } as const;
 
 export function FindingItem({ f, onClick, compact }: { f: Finding; onClick?: () => void; compact?: boolean }) {
   const markIntentional = useStudio((s) => s.markIntentional);
+  const clearException = useStudio((s) => s.clearException);
   const applyEdits = useStudio((s) => s.applyEdits);
   const readOnly = useStudio((s) => s.readOnly);
   const structural = f.family === "check" || !!f.path;
@@ -28,7 +30,7 @@ export function FindingItem({ f, onClick, compact }: { f: Finding; onClick?: () 
           {waived && f.waiver?.reason && <span className="finding-fix">Intentional: {f.waiver.reason}</span>}
         </span>
       </button>
-      {!compact && (fixable || (!structural && !waived)) && (
+      {!compact && (fixable || (!structural && !waived) || (waived && !readOnly)) && (
         <span className="finding-actions">
           {fixable && (
             <button
@@ -45,7 +47,12 @@ export function FindingItem({ f, onClick, compact }: { f: Finding; onClick?: () 
           )}
           {!structural && !waived && (
             <button type="button" className="link-btn" onClick={() => markIntentional(f)}>
-              Mark as intentional…
+              {f.severity === "info" ? "Ignore" : "Mark as intentional…"}
+            </button>
+          )}
+          {waived && !readOnly && (
+            <button type="button" className="link-btn" onClick={() => clearException(f)}>
+              Re-enable
             </button>
           )}
         </span>
@@ -70,8 +77,23 @@ export function AuditPanel() {
   const live = useStudio((s) => s.liveFindings);
   const liveOpen = useStudio((s) => s.liveOpen);
   const toggleLive = useStudio((s) => s.toggleLive);
+  const project = useStudio((s) => s.project);
+  const clearException = useStudio((s) => s.clearException);
   const [scope, setScope] = useState<"slide" | "all">("all");
   const [showWaived, setShowWaived] = useState(false);
+  const [showLiveWaived, setShowLiveWaived] = useState(false);
+
+  const slideExceptions = (() => {
+    if (!project) return [];
+    const slide = getSlide(project, activeSlideId);
+    if (!slide) return [];
+    const out: { rule: string; reason: string; nodeId?: string; label: string }[] = [];
+    for (const e of slide.exceptions ?? []) out.push({ rule: e.rule, reason: e.reason, label: `slide ${activeSlideId}` });
+    for (const n of nodesOf(slide)) {
+      for (const e of n.exceptions ?? []) out.push({ rule: e.rule, reason: e.reason, nodeId: n.id, label: n.name || n.id });
+    }
+    return out;
+  })();
 
   const stale = report && report.sourceHash !== hash;
   const findings = (report?.findings ?? []).filter(
@@ -126,12 +148,53 @@ export function AuditPanel() {
               {!live.length && <span className="muted small">clean</span>}
             </span>
           </button>
-          {liveOpen && live.length > 0 && (
-            <ul className="findings live">
-              {live.map((f, i) => (
-                <FindingItem key={`${f.rule}-${i}`} f={f} onClick={() => focusFinding(f)} />
-              ))}
-            </ul>
+          {liveOpen && (live.length > 0 || slideExceptions.length > 0) && (
+            <>
+              {live.length > 0 && (
+                <ul className="findings live">
+                  {live.map((f, i) => (
+                    <FindingItem key={`${f.rule}-${i}`} f={f} onClick={() => focusFinding(f)} />
+                  ))}
+                </ul>
+              )}
+              {slideExceptions.length > 0 && (
+                <div className="audit-filters">
+                  <button
+                    type="button"
+                    className={`chip${showLiveWaived ? " active" : ""}`}
+                    onClick={() => setShowLiveWaived(!showLiveWaived)}
+                  >
+                    Waived {slideExceptions.length}
+                  </button>
+                </div>
+              )}
+              {showLiveWaived && slideExceptions.length > 0 && (
+                <ul className="findings live">
+                  {slideExceptions.map((e, i) => (
+                    <li key={`${e.rule}-${e.nodeId ?? "slide"}-${i}`} className="finding sev-info waived">
+                      <span className="finding-main">
+                        <Icon name="info" size={13} className="finding-icon" />
+                        <span className="finding-text">
+                          <span className="finding-rule">
+                            {e.rule} <span className="muted">· {e.label}</span>
+                          </span>
+                          <span className="finding-fix">Intentional: {e.reason}</span>
+                        </span>
+                      </span>
+                      <span className="finding-actions">
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => clearException({ rule: e.rule, slideId: activeSlideId, nodes: e.nodeId ? [e.nodeId] : undefined })}
+                        >
+                          Re-enable
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </div>
       )}

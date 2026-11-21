@@ -284,6 +284,7 @@ export interface StudioActions {
   setLiveFindings(findings: Finding[]): void;
   toggleLive(open?: boolean): void;
   markIntentional(f: Finding): Promise<void>;
+  clearException(target: { rule: string; slideId?: string; nodes?: string[] }): void;
   /** PNGs, one per slide, or the deck as one PDF. */
   /** `target`: export the source reflowed to that preset (the files land in export/<stamp>-<preset>/). */
   exportSlides(format: "png" | "pdf", force?: boolean, target?: string | null): Promise<void>;
@@ -1284,14 +1285,17 @@ export const useStudio = create<Studio>()(
         markIntentional: async (f) => {
           const s = get();
           if (!canEditDoc() || !s.project) return;
-          const reason = await get().ask({
-            title: `Mark ${f.rule} as intentional`,
-            message: f.message,
-            label: "Reason (written into the project next to the element)",
-            confirm: "Mark as intentional",
-            multiline: true,
-          });
-          if (!reason?.trim()) return;
+          let reason: string | null = "Intentional";
+          if (f.severity !== "info") {
+            reason = await get().ask({
+              title: `Mark ${f.rule} as intentional`,
+              message: f.message,
+              label: "Reason (written into the project next to the element)",
+              confirm: "Mark as intentional",
+              multiline: true,
+            });
+            if (!reason?.trim()) return;
+          }
           const exc = { rule: f.rule, reason: reason.trim() };
           const slideId = f.slideId ?? s.activeSlideId;
           const p = get().project!;
@@ -1305,7 +1309,33 @@ export const useStudio = create<Studio>()(
             ? updateNodes(p, slideId, [node.id], (n) => add(n))
             : updateSlide(p, slideId, (sl) => add(sl));
           commit(next);
-          notify("success", `Recorded an exception for ${f.rule} on ${node ? node.id : `slide ${slideId}`}. Save and re-run the audit.`);
+          notify("success", f.severity === "info" ? `Ignored ${f.rule} on ${node ? node.id : `slide ${slideId}`}.` : `Recorded an exception for ${f.rule} on ${node ? node.id : `slide ${slideId}`}. Save and re-run the audit.`);
+        },
+        clearException: (target) => {
+          const s = get();
+          if (!canEditDoc() || !s.project) return;
+          const slideId = target.slideId ?? s.activeSlideId;
+          const p = s.project;
+          const slide = getSlide(p, slideId);
+          if (!slide) return;
+          const strip = <T extends { exceptions?: { rule: string; reason: string }[] }>(o: T): T => {
+            if (!o.exceptions?.some((e) => e.rule === target.rule)) return o;
+            const kept = o.exceptions.filter((e) => e.rule !== target.rule);
+            const copy = { ...o };
+            if (kept.length) copy.exceptions = kept;
+            else delete copy.exceptions;
+            return copy;
+          };
+          const nodeIds = target.nodes?.length
+            ? nodesOf(slide)
+                .filter((n) => target.nodes!.includes(n.id) && n.exceptions?.some((e) => e.rule === target.rule))
+                .map((n) => n.id)
+            : [];
+          let next = nodeIds.length ? updateNodes(p, slideId, nodeIds, (n) => strip(n)) : p;
+          if (slide.exceptions?.some((e) => e.rule === target.rule)) next = updateSlide(next, slideId, (sl) => strip(sl));
+          if (next === p) return;
+          commit(next);
+          notify("success", `Re-enabled ${target.rule}.`);
         },
 
         // ---- export ----------------------------------------------------------------------------

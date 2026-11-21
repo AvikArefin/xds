@@ -129,6 +129,23 @@ def test_grouping_ambiguous(tmp_path):
     assert f.measured["innerGapPx"] > f.expected["innerGapPxMax"]
 
 
+def test_heading_gap(tmp_path):
+    # Headline (72px) + subhead (40px) with 80px gap -> target is round(0.75 * 40) = 30px
+    c = Case(tmp_path)
+    c.text("title", 64, 100, ["Vector"], size=72, level="headline", widths=[300])
+    c.text("sub", 64, 100 + 79 + 80, ["A research robotic arm"], size=40, level="subhead", widths=[420], weight=500)
+    f = rules_of(c.run())["HEADING_GAP"][0]
+    assert f.severity == "info" and f.nodes == ["title", "sub"]
+    assert f.expected["gapPx"] == 30
+    assert "box.y" in f.fix and f.edits
+
+    # Unrelated far-apart footer is not paired with the headline
+    c2 = Case(tmp_path / "far")
+    c2.text("title", 64, 100, ["Vector"], size=72, level="headline", widths=[300])
+    c2.text("foot", 64, 900, ["Footnote"], size=36, level="caption", widths=[200])
+    assert "HEADING_GAP" not in rules_of(c2.run())
+
+
 # --- typography --------------------------------------------------------------------------------
 
 def test_text_too_small(tmp_path):

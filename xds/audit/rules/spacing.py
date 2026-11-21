@@ -6,6 +6,7 @@ from itertools import combinations
 from typing import TYPE_CHECKING, Iterator
 
 from ..geometry import union_all
+from ..measured import LEVEL_RANK
 from ..registry import Hit, rule
 
 if TYPE_CHECKING:
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     from ..thresholds import Thresholds
 
 FAMILY = "spacing"
+HEADING_LEVELS = frozenset({"display", "headline", "subhead"})
 
 
 def _layout_blocks(s: MeasuredSlide) -> list[Block]:
@@ -163,6 +165,47 @@ def spacing_inconsistent(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
             measured={"gapsPx": [round(g, 1) for g in gaps]},
             expected={"maxVariation": t["spacingVariation"]},
             fix=f"Use one gap ({target}px) between all blocks; e.g. " + s.move_fix(b.id, dy=target - gap),
+            edits=s.move_edits(b.id, dy=target - gap),
+        )
+
+
+@rule("HEADING_GAP", family=FAMILY, severity="info", thresholds=("headingGap",))
+def heading_gap(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
+    """Heading and subtext read as a pair at a consistent, proportional gap.
+
+    When a heading (display, headline, subhead) sits directly above a lower-level subtext,
+    the calculated target gap is `max(u, round(headingGap × subtext size))`.
+    """
+    reading_ids = {n.id for n in s.reading_text if n.level != "expressive"}
+    text_blocks = [b for b in s.blocks if b.id in reading_ids]
+    ratio = t["headingGap"]
+    for a, b, gap in _stack(text_blocks):
+        if a.level not in HEADING_LEVELS or not b.level:
+            continue
+        if LEVEL_RANK[b.level] <= LEVEL_RANK[a.level]:
+            continue
+        assert a.node is not None and a.node.style is not None
+        assert b.node is not None and b.node.style is not None
+        a_size, b_size = a.node.style.size, b.node.style.size
+        crowded = max(t.u, t["crowdedGap"] * min(a_size, b_size))
+        if gap <= 0 or gap < crowded:
+            continue
+        target = max(t.u, round(ratio * b_size))
+        same_group = bool(a.group and a.group == b.group)
+        if a.group and b.group and a.group != b.group:
+            continue
+        if not same_group and gap > max(3 * a_size, 4 * target):
+            continue
+        tol = max(4.0, 0.2 * target)
+        if abs(gap - target) <= tol:
+            continue
+        yield Hit(
+            nodes=[a.id, b.id], region=a.rect.gap_region(b.rect),
+            message=(f"The {gap:.0f}px gap between '{a.name}' and '{b.name}' differs from the "
+                     f"{target:.0f}px heading-to-subtext gap ({ratio:g}× subtext size)."),
+            measured={"gapPx": round(gap, 1), "subtextSizePx": round(b_size, 1)},
+            expected={"gapPx": target, "tolerancePx": round(tol, 1)},
+            fix=s.move_fix(b.id, dy=target - gap) + f" (gap {target:.0f}px)",
             edits=s.move_edits(b.id, dy=target - gap),
         )
 

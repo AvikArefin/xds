@@ -50,6 +50,8 @@ KEYS: list[Key] = [
         "rhythm.", "ratio"),
     Key("spacingTolerance", _c(2), "A vertical gap within 2 px of a multiple of u is on the scale "
         "(line boxes round to whole pixels).", "px"),
+    Key("headingGap", _c(0.75), "Target gap between a heading and its subtext, as a multiple of "
+        "the subtext font size (always at least u).", "× size"),
     Key("marginsUneven", _c([5, 25]), "Opposite margins 5–25 % apart look accidental; intentional "
         "asymmetry is bigger than that.", "%"),
     # --- typography --------------------------------------------------------------------------

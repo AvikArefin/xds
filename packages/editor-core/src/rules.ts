@@ -88,6 +88,7 @@ export const LIVE_RULES = [
   "MARGIN_NEAR_MISS",
   "GROUPING_AMBIGUOUS",
   "SPACING_INCONSISTENT",
+  "HEADING_GAP",
   "POSITION_NEAR_MISS",
   "TOO_MANY_ELEMENTS",
   "TEXT_TOO_SMALL",
@@ -113,6 +114,7 @@ const FAMILY: Record<LiveRule, string> = {
   MARGIN_NEAR_MISS: "spacing",
   GROUPING_AMBIGUOUS: "spacing",
   SPACING_INCONSISTENT: "spacing",
+  HEADING_GAP: "spacing",
   POSITION_NEAR_MISS: "composition",
   TOO_MANY_ELEMENTS: "composition",
   TEXT_TOO_SMALL: "type",
@@ -136,6 +138,7 @@ const PRINCIPLE: Record<LiveRule, string> = {
   MARGIN_NEAR_MISS: "Snap to the margin.",
   GROUPING_AMBIGUOUS: "Gestalt proximity: related things sit closer than unrelated ones.",
   SPACING_INCONSISTENT: "Rhythm: gaps in one stack should be equal.",
+  HEADING_GAP: "Heading and subtext read as a pair at a consistent, proportional gap.",
   POSITION_NEAR_MISS: "Commit to the center or to a third.",
   TOO_MANY_ELEMENTS: "A glance takes in a handful of things; more is clutter.",
   TEXT_TOO_SMALL: "Legibility on the device: text below its level's minimum can't be read where it's seen.",
@@ -150,6 +153,7 @@ const PRINCIPLE: Record<LiveRule, string> = {
 
 const LEVEL_RANK: Record<string, number> = { expressive: -1, display: 0, headline: 1, subhead: 2, body: 3, caption: 4 };
 const LEVELS = ["expressive", "display", "headline", "subhead", "body", "caption"];
+const HEADING_LEVELS = new Set(["display", "headline", "subhead"]);
 
 // --- rect helpers (the same operations as xds/audit/geometry.R) ------------------------------
 
@@ -213,6 +217,7 @@ interface T {
   groupingRatio: number;
   spacingVariation: number;
   spacingTolerance: number;
+  headingGap: number;
   hierarchyRatio: number;
   sizeNearMiss: number;
   distinctSizes: number;
@@ -236,6 +241,7 @@ function thresholds(g: LiveGuide, set: Record<string, number | number[]> = {}): 
     groupingRatio: num("groupingRatio", 2 / 3),
     spacingVariation: num("spacingVariation", 0.2),
     spacingTolerance: num("spacingTolerance", 2),
+    headingGap: num("headingGap", 0.75),
     hierarchyRatio: num("hierarchyRatio", 1.25),
     sizeNearMiss: num("sizeNearMiss", 8),
     distinctSizes: num("distinctSizes", 4),
@@ -650,6 +656,39 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
           region: unionAll(members.map((m) => m.rect))!,
           message: `Gaps in group ${label} vary from ${f0(lo)} to ${f0(hi)}px.`,
           fix: `Use one gap (${target}px) between all blocks; e.g. ${s.moveFix(b.id, 0, target - gap)}`,
+          edits: s.moveEdits(b.id, 0, target - gap),
+        });
+      }
+      return out;
+    },
+  },
+  HEADING_GAP: {
+    severity: "info",
+    run: (s) => {
+      const out: Hit[] = [];
+      const readingIds = new Set(s.reading.filter((n) => n.level !== "expressive").map((n) => n.id));
+      const textBlocks = s.blocks.filter((b) => readingIds.has(b.id));
+      const ratio = s.t.headingGap;
+      for (const [a, b, gap] of Live.stack(textBlocks)) {
+        const aLevel = a.node.level;
+        const bLevel = b.node.level;
+        if (!aLevel || !bLevel || !HEADING_LEVELS.has(aLevel)) continue;
+        if (LEVEL_RANK[bLevel] <= LEVEL_RANK[aLevel]) continue;
+        const aSize = a.node.size!;
+        const bSize = b.node.size!;
+        const crowded = Math.max(s.t.u, s.t.crowdedGap * Math.min(aSize, bSize));
+        if (gap <= 0 || gap < crowded) continue;
+        const target = Math.max(s.t.u, Math.round(ratio * bSize));
+        const sameGroup = !!(a.node.group && a.node.group === b.node.group);
+        if (a.node.group && b.node.group && a.node.group !== b.node.group) continue;
+        if (!sameGroup && gap > Math.max(3 * aSize, 4 * target)) continue;
+        const tol = Math.max(4, 0.2 * target);
+        if (Math.abs(gap - target) <= tol) continue;
+        out.push({
+          nodes: [a.id, b.id],
+          region: gapRegion(a.rect, b.rect),
+          message: `The ${f0(gap)}px gap between '${a.name}' and '${b.name}' differs from the ${f0(target)}px heading-to-subtext gap (${ratio}× subtext size).`,
+          fix: `${s.moveFix(b.id, 0, target - gap)} (gap ${f0(target)}px)`,
           edits: s.moveEdits(b.id, 0, target - gap),
         });
       }

@@ -6,7 +6,7 @@ import { LIVE_RULES, gapRegion, liveFindings, rectGap, type LiveGuide, type Live
 const AUDIT_RULES = [
   "TEXT_OVERLAP", "TEXT_CROWDED", "TEXT_OVER_SUBJECT", "TEXT_OVER_IMAGE", "SUBJECT_MASKED", "SUBJECT_CROPPED",
   "TEXT_CLIPPED", "IN_SAFE_ZONE", "OUTSIDE_MARGIN", "EDGES_KISSING",
-  "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "GROUPING_AMBIGUOUS", "SPACING_INCONSISTENT", "MARGINS_UNEVEN",
+  "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "GROUPING_AMBIGUOUS", "SPACING_INCONSISTENT", "HEADING_GAP", "MARGINS_UNEVEN",
   "TEXT_TOO_SMALL", "TEXT_TOO_LARGE", "HIERARCHY_WEAK", "SIZE_NEAR_MISS", "TOO_MANY_SIZES", "TOO_MANY_FAMILIES",
   "LINE_LENGTH", "TOO_MANY_LINES", "LINE_HEIGHT", "WIDOW", "BAD_RAG", "CENTERED_LONG_TEXT", "CAPS_UNTRACKED", "TOO_MANY_WORDS",
   "LOW_CONTRAST", "LOW_CONTRAST_MARGINAL", "BUSY_BACKGROUND", "DECORATIVE_INVISIBLE",
@@ -167,6 +167,27 @@ describe("spacing", () => {
     // an outsider closer than the inner gaps
     const d = text("d", 64, 270, 400, ["four"]);
     expect(ids([a, b, c, d])).toContain("GROUPING_AMBIGUOUS");
+  });
+
+  it("HEADING_GAP suggests a consistent calculated gap between heading and subtext", () => {
+    // headline ink: y=100..164 (lh=80, h=64); subhead size=40 -> target = round(0.75 * 40) = 30px
+    const h = text("h", 64, 100, 400, ["Vector"], { level: "headline", size: 72, lh: 80 });
+    // gap = 250 - 164 = 86px (off target 30px) -> info finding with Fix edit
+    const subFar = text("sub", 64, 250, 400, ["A research robotic arm"], { level: "subhead", size: 40, lh: 48 });
+    const hit = rules([h, subFar]).find((x) => x.rule === "HEADING_GAP")!;
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe("info");
+    expect(hit.nodes).toEqual(["h", "sub"]);
+    expect(hit.edits).toEqual([{ nodeId: "sub", path: "box.y", value: expect.any(Number) }]);
+    // gap = 194 - 164 = 30px (on target) -> no finding
+    const subOk = text("sub", 64, 194, 400, ["A research robotic arm"], { level: "subhead", size: 40, lh: 48 });
+    expect(ids([h, subOk])).not.toContain("HEADING_GAP");
+    // far-apart footer (ungrouped, gap > 3 * 72 = 216px) -> not paired
+    const footer = text("foot", 64, 600, 400, ["Footer caption"], { level: "caption", size: 24, lh: 30 });
+    expect(ids([h, footer])).not.toContain("HEADING_GAP");
+    // different groups -> not paired
+    const subOther = text("sub", 64, 250, 400, ["Other group"], { level: "subhead", size: 40, lh: 48, group: "b" });
+    expect(ids([{ ...h, group: "a" }, subOther])).not.toContain("HEADING_GAP");
   });
 });
 
