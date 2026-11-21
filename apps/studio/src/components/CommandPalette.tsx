@@ -44,8 +44,6 @@ function baseCommands(): Command[] {
     { id: "mode-type", label: "Switch to Text", hint: "2", run: () => st.setMode("type") },
     { id: "mode-image", label: "Switch to 2D", hint: "3", run: () => st.setMode("image") },
     { id: "mode-render", label: "Switch to Scene", hint: "4", run: () => st.setMode("render") },
-    { id: "blender", label: "Open this slide's scene in Blender", hint: "save there to re-render", run: () => st.openInBlender() },
-    { id: "new-scene", label: "New scene for this slide", hint: "a copy of its scene", run: () => st.newSceneForSlide() },
     {
       id: "shape",
       label: "Add shape…",

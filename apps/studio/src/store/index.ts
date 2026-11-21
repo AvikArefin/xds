@@ -260,10 +260,6 @@ export interface StudioActions {
   loadScenes(): Promise<void>;
   /** Show another Blender scene on the active slide (`slide.scene`). */
   setSlideScene(name: string): void;
-  /** Start Blender's window on the active slide's scene; saving there re-renders it here. */
-  openInBlender(): Promise<void>;
-  /** A copy of the active slide's scene, named after the slide, and shown on it. */
-  newSceneForSlide(): Promise<void>;
 
   editProject(fn: (p: Project) => Project, what?: string): boolean;
   setFormat(fmt: Format): void;
@@ -1149,32 +1145,6 @@ export const useStudio = create<Studio>()(
           const s = get();
           if (!canEditDoc() || !s.project || !name) return;
           commit(updateSlide(s.project, s.activeSlideId, (sl) => ({ ...sl, scene: name })));
-        },
-        openInBlender: async () => {
-          const s = get();
-          if (!s.project || !s.activeSlideId) return;
-          try {
-            const r = await server.openScene(s.activeSlideId, s.project);
-            notify("info", `Blender is opening ${r.blend}${r.scene ? ` on scene “${r.scene}”` : ""}. Save there (⌘S) and the slide re-renders here.`);
-          } catch (e) {
-            notify("error", `Could not open Blender: ${(e as Error).message}`);
-          }
-        },
-        newSceneForSlide: async () => {
-          const s = get();
-          const slide = slideOf();
-          if (!canEditDoc() || !s.project || !slide) return;
-          const blend = slide.blend ?? s.project.blend;
-          const file = s.sceneFiles?.find((f) => f.blend === blend);
-          const name = freshId(slide.id, new Set((file?.scenes ?? []).map((sc) => sc.name)));
-          try {
-            await server.newScene({ name, from: slide.scene, ...(slide.blend ? { blend: slide.blend } : {}) });
-          } catch (e) {
-            return notify("error", `Could not copy the scene: ${(e as Error).message}`);
-          }
-          get().setSlideScene(name);
-          void get().loadScenes();
-          notify("success", `Scene “${name}” is a copy of “${slide.scene}”, now on this slide. Change it in Blender.`);
         },
 
         // ---- project-level ---------------------------------------------------------------------

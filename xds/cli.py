@@ -285,7 +285,7 @@ def cmd_model(a: argparse.Namespace, out: Out) -> int:
     out.emit({"models": items}, "\n".join(
         f"{m['id']:<16} {m['name']}  ({m['bytes'] / 1e6:.1f} MB)\n{'':<16} {m['description']}\n"
         f"{'':<16} screens: " + ", ".join(f"{k} → --device {v['device']}" for k, v in m["screens"].items())
-        for m in items) + "\n\nPut one in a scene with `xds scene add-model PROJECT SCENE --library ID`.")
+        for m in items))
     return 0
 
 
@@ -295,63 +295,24 @@ def cmd_scene(a: argparse.Namespace, out: Out) -> int:
 
     root = proj.find_root(a.project)
     project = proj.load(root, deep=False).require()
-    if a.scene_cmd == "list":
-        renderer = SceneRenderer()
-        try:
-            files = scenefile.list_scenes(root, project, renderer)
-        finally:
-            renderer.close()
-        lines = []
-        for f in files:
-            lines.append(f"{f['blend']}")
-            for sc in f["scenes"]:
-                used = ", ".join(sc["slides"]) or "no slide"
-                screens = "".join(f"\n      {o} shows screen '{sid}'" for o, sid in sc["screens"].items())
-                lines.append(f"  {sc['name']:<20} camera {sc['camera'] or '(none)'}, {sc['engine'].lower()}; "
-                             f"used by {used}{screens}")
-            for name in f["unknown"]:
-                lines.append(f"  {name:<20} MISSING: a slide names it, the file has no such scene")
-            for path in f["missing"]:
-                lines.append(f"  links a file that does not exist: {path}")
-        out.emit({"files": files}, "\n".join(lines))
-        return 0
-    if a.scene_cmd == "open":
-        result = scenefile.open_in_blender(root, project, a.slide)
-        out.emit({"result": result}, f"Blender opened {result['blend']}"
-                 + (f" on scene '{result['scene']}'" if result["scene"] else "")
-                 + ". Save there and xds re-renders.")
-        return 0
-    if a.scene_cmd == "new":
-        result = scenefile.new_scene(root, project, a.name, source=a.source, blend=a.blend)
-        out.emit({"result": result}, f"scene '{result['scene']}' copied from '{a.source}' "
-                 f"({result['objects']} objects). Point a slide at it: \"scene\": \"{result['scene']}\".")
-        return 0
-    if a.scene_cmd == "add-model":
-        if bool(a.file) == bool(a.library):
-            raise proj.XdsError("USAGE", "Give a FILE or --library ID (one of them).", status=2)
-        if a.library and (a.front or a.height or a.scale or a.ground):
-            raise proj.XdsError("USAGE", "Library models already follow the conventions; --front, "
-                                "--height, --scale and --ground are for your own files.", status=2)
-        if a.file and not a.id:
-            raise proj.XdsError("USAGE", "--id is required when adding a file (it names assets/models/<id>.glb).",
-                                status=2)
-        extra: dict[str, Any] = {}
-        if a.file:
-            front = a.front or ("+z" if a.ground else None)  # --ground alone: no turn, no scale
-            extra = {"id": a.id, "front": front, "height": a.height, "scale": a.scale, "replace": a.replace}
-        name = a.name or a.id or a.library
-        result = scenefile.add_model(root, project, a.scene, name=name, file=Path(a.file) if a.file else None,
-                                     library_id=a.library, screen=a.screen, blend=a.blend, **extra)
-        text = f"added '{result['object']}' to scene '{a.scene}' at the origin" + (
-            f", showing screen '{a.screen}' on {', '.join(result['screens'])}" if a.screen else "")
-        if result.get("inspection"):
-            text += "\n  " + model_size_text(result["inspection"])
-        text += "\nPose it in Blender (`xds scene open PROJECT --slide ...`)."
-        out.emit({"result": result}, text)
-        return 0
-    result = scenefile.run(root, project, Path(a.script), save=a.save, blend=a.blend)
-    printed = result.get("output") or ""
-    out.emit({"result": result}, printed + "ran " + a.script + (" and saved the file" if a.save else " (not saved)"))
+    renderer = SceneRenderer()
+    try:
+        files = scenefile.list_scenes(root, project, renderer)
+    finally:
+        renderer.close()
+    lines = []
+    for f in files:
+        lines.append(f"{f['blend']}")
+        for sc in f["scenes"]:
+            used = ", ".join(sc["slides"]) or "no slide"
+            screens = "".join(f"\n      {o} shows screen '{sid}'" for o, sid in sc["screens"].items())
+            lines.append(f"  {sc['name']:<20} camera {sc['camera'] or '(none)'}, {sc['engine'].lower()}; "
+                         f"used by {used}{screens}")
+        for name in f["unknown"]:
+            lines.append(f"  {name:<20} MISSING: a slide names it, the file has no such scene")
+        for path in f["missing"]:
+            lines.append(f"  links a file that does not exist: {path}")
+    out.emit({"files": files}, "\n".join(lines))
     return 0
 
 
@@ -688,41 +649,10 @@ def build_parser() -> argparse.ArgumentParser:
     m = msub.add_parser("inspect", parents=[common], help="size, parts, clips, screen meshes, warnings")
     m.add_argument("file")
 
-    sp = add("scene", cmd_scene, "the slides' Blender scenes: list, open in Blender, copy, add a model, run a script")
+    sp = add("scene", cmd_scene, "list the slides' Blender scenes")
     csub = sp.add_subparsers(dest="scene_cmd", required=True)
     c = csub.add_parser("list", parents=[common], help="the scene files, their scenes and the slides using each")
     c.add_argument("project")
-    c = csub.add_parser("open", parents=[common], help="open Blender on a slide's scene (save there; xds re-renders)")
-    c.add_argument("project")
-    c.add_argument("--slide", help="the slide whose scene to show (default: the file's first)")
-    c = csub.add_parser("new", parents=[common], help="copy a scene, for a new slide")
-    c.add_argument("project")
-    c.add_argument("name", help="the new scene's name (usually the slide id)")
-    c.add_argument("--from", dest="source", required=True, metavar="SCENE", help="the scene to copy")
-    c.add_argument("--blend", help="the .blend (default: the project's)")
-    c = csub.add_parser("add-model", parents=[common],
-                        help="put a model into a scene: your .glb/.gltf (imported) or a library model (linked)")
-    c.add_argument("project")
-    c.add_argument("scene")
-    c.add_argument("file", nargs="?")
-    c.add_argument("--library", metavar="MODEL", help="a model from `xds model library` (linked, never copied)")
-    c.add_argument("--id", help="for a file: names assets/models/<id>.glb")
-    c.add_argument("--name", help="the object's name in the scene (default: the id)")
-    c.add_argument("--screen", help="show this xds screen on the model's screen mesh")
-    c.add_argument("--blend", help="the .blend (default: the project's)")
-    c.add_argument("--replace", action="store_true", help="for a file: overwrite assets/models/<id>.glb")
-    c.add_argument("--front", type=front_axis, metavar="DIR",
-                   help="where the model's front faces now: back (-Z), left (-X), right (+X), up (+Y), "
-                        "down (-Y) or forward (+Z); it is turned to face +Z")
-    c.add_argument("--height", type=float, metavar="M", help="scale the model to this real height in meters")
-    c.add_argument("--scale", type=float, metavar="F", help="scale the model by this factor")
-    c.add_argument("--ground", action="store_true",
-                   help="put the origin at the bottom center (implied by --front/--height/--scale)")
-    c = csub.add_parser("run", parents=[common], help="run a Python script in Blender with the scene file open")
-    c.add_argument("project")
-    c.add_argument("script")
-    c.add_argument("--save", action="store_true", help="save the file afterwards")
-    c.add_argument("--blend", help="the .blend (default: the project's)")
 
     sp = add("screen", cmd_screen, "device screens (HTML UI on a model's screen mesh)")
     ssub = sp.add_subparsers(dest="screen_cmd", required=True)

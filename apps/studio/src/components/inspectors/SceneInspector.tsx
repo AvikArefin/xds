@@ -1,7 +1,6 @@
 /**
- * The Scene inspector: which Blender scene the active slide shows, and what is in it. Blender
- * owns the scene (products, set, light, camera, render settings); the editor only picks it,
- * opens it in Blender, or copies it for this slide (human-interaction §5).
+ * The Scene inspector: which Blender scene the active slide shows, and what is in it.
+ * Scenes are read-only in XDS.
  */
 import { fileUrl } from "../../api";
 import { getSlide, useStudio } from "../../store";
@@ -13,7 +12,7 @@ export function SceneInspector() {
   const slide = useStudio((s) => getSlide(s.project, s.activeSlideId));
   const files = useStudio((s) => s.sceneFiles);
   const readOnly = useStudio((s) => s.readOnly);
-  const { setSlideScene, openInBlender, newSceneForSlide } = useStudio.getState();
+  const { setSlideScene } = useStudio.getState();
   if (!slide) return null;
   const blend = slide.blend ?? project.blend ?? null;
   const file = files?.find((f) => f.blend === blend);
@@ -45,7 +44,7 @@ export function SceneInspector() {
         {files === null && <div className="muted small">Reading the scene file…</div>}
         {file && !scene && (
           <div className="sev-error small">
-            “{slide.scene}” is not a scene in {blend}. Pick one, or make a new scene for this slide.
+            “{slide.scene}” is not a scene in {blend}. Pick an existing scene from the file.
           </div>
         )}
         {file && file.missing.length > 0 && (
@@ -61,23 +60,8 @@ export function SceneInspector() {
             </Row>
           </>
         )}
-        <div className="hint-row">
-          <button type="button" className="btn small" onClick={() => void openInBlender()}>
-            <Icon name="external" size={12} /> Open in Blender
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            disabled={readOnly || !scene}
-            title={`A copy of “${slide.scene}” for this slide alone (its own objects, light and camera)`}
-            onClick={() => void newSceneForSlide()}
-          >
-            New scene for this slide
-          </button>
-        </div>
         <div className="muted small">
-          The products, their set and light, the camera and the render settings are Blender's. Change them there and save: the
-          slide re-renders.
+          The 3D scene is read-only in XDS.
           {shared.length > 0 && ` Slide${shared.length > 1 ? "s" : ""} ${shared.join(", ")} show${shared.length > 1 ? "" : "s"} it too.`}
         </div>
       </Section>

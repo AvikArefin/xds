@@ -8,7 +8,6 @@ import type { Finding } from "@xds/protocol";
 import { LAYERS } from "@xds/protocol";
 import { SlideStage } from "../../stage";
 import { getSlide, useStudio } from "../../store";
-import { importModel } from "../commands";
 import { useLiveRules } from "../../hooks/useLiveRules";
 import { LiveFindings } from "./LiveFindings";
 import { AuditOverlay, GuidesOverlay, findingAt } from "./Overlays";
@@ -31,7 +30,6 @@ export function EditableStage() {
   const report = useStudio((s) => s.report);
   const highlight = useStudio((s) => s.hoverFinding);
   const focusRect = useStudio((s) => s.focusRect);
-  const readOnly = useStudio((s) => s.readOnly);
   const syncLayout = useStudio((s) => s.syncLayout);
   const setFitted = useStudio((s) => s.setFitted);
   const setInk = useStudio((s) => s.setInk);
@@ -126,16 +124,6 @@ export function EditableStage() {
         if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("stage-scroll"))
           useStudio.getState().clearSelection();
       }}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        const f = [...e.dataTransfer.files].find((x) => /\.(glb|gltf)$/i.test(x.name));
-        if (!f) return;
-        e.preventDefault();
-        if (readOnly) return;
-        void importModel(f);
-      }}
     >
       <div className="stage-scroll" style={{ width: W * zoom + PAD * 2, height: H * zoom + PAD * 2, padding: PAD }}>
         <div
@@ -176,7 +164,7 @@ export function EditableStage() {
       <SceneStatus />
       {mode === "render" && (
         <div className="stage-hint">
-          Scene “{slide.scene}” is Blender's: Open in Blender (toolbar), change it there and save. The slide re-renders.
+          Scene “{slide.scene}” is read-only in XDS.
         </div>
       )}
     </div>

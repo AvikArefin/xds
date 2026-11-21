@@ -33,8 +33,10 @@ def example(tmp_path_factory):
             pytest.skip(f"the example's fonts could not be downloaded: {e}")
     assert migrate.run(root)["ok"]
     quick = root.parent / "quick.py"   # a quick final render
-    quick.write_text("import bpy\nfor s in bpy.data.scenes:\n    s.cycles.samples = 8\n")
-    scenefile.run(root, proj.load(root).project, quick, save=True)
+    quick.write_text("import bpy\nfor s in bpy.data.scenes:\n    s.cycles.samples = 8\nbpy.ops.wm.save_mainfile()\n")
+    import subprocess
+    from xds.render3d import find_blender
+    subprocess.run([str(find_blender()), "-b", str(root / "scene.blend"), "--python", str(quick)], check=True)
     return root
 
 

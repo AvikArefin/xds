@@ -18,9 +18,6 @@ export const server = {
   exports: api.exports,
   scene: api.scene,
   scenes: api.scenes,
-  openScene: api.openScene,
-  newScene: api.newScene,
-  importModel: api.importModel,
   fetchFonts: api.fetchFonts,
 };
 

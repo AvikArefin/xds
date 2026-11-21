@@ -8,7 +8,6 @@ import type {
   ExportEntry,
   ExportResponse,
   FormatsResponse,
-  ModelImportResult,
   ProjectResponse,
   ProjectsResponse,
   ReflowResponse,
@@ -104,22 +103,6 @@ export const api = {
     request<SceneResponse>("POST", "/api/scene", body),
   /** What the project's .blend files hold: their scenes, cameras, screen meshes, and the slides using each. */
   scenes: () => request<{ files: SceneFile[] }>("GET", "/api/scenes"),
-  /** Start Blender's window on the slide's scene (the unsaved document says which). */
-  openScene: (slideId: string, project?: Project) =>
-    request<{ blend: string; scene: string | null }>("POST", "/api/scenes/open", { slideId, ...(project ? { project } : {}) }),
-  /** A copy of the scene `from`, named `name`, in the project's .blend (or `blend`). */
-  newScene: (body: { name: string; from: string; blend?: string }) =>
-    request<{ result: { scene: string; scenes: string[] } }>("POST", "/api/scenes/new", body),
-  /** A model file into a slide's Blender scene (kept in assets/models/, imported into the .blend). */
-  importModel: (file: File | Blob, id: string, scene: string, opts: { name?: string; replace?: boolean } = {}) => {
-    const fd = new FormData();
-    fd.set("file", file, file instanceof File ? file.name : "model.glb");
-    fd.set("id", id);
-    fd.set("scene", scene);
-    if (opts.name) fd.set("name", opts.name);
-    if (opts.replace) fd.set("replace", "true");
-    return request<{ result: ModelImportResult }>("POST", "/api/models/import", fd);
-  },
   migrate: () =>
     request<{ report: { fromVersion?: unknown; toVersion?: unknown; written: boolean; backup: string | null; unresolved?: unknown[] } }>(
       "POST",
@@ -135,9 +118,6 @@ export const api = {
   restoreSnapshot: (id: string) => request<{ restored: Snapshot; safety: Snapshot; files: number }>("POST", "/api/snapshots/restore", { id }),
   deleteSnapshot: (id: string) => request<{ deleted: string }>("DELETE", `/api/snapshots/${encodeURIComponent(id)}`),
   library: () => request<{ models: LibraryModel[]; logos: LibraryLogo[] }>("GET", "/api/library"),
-  /** A library model into a slide's Blender scene, linked from the xds library (never copied). */
-  addLibraryModel: (model: string, scene: string, opts: { name?: string; screen?: string } = {}) =>
-    request<{ result: { object: string; screens: string[] } }>("POST", "/api/models/library", { model, scene, ...opts }),
   fetchFonts: (family: string) => request<{ fonts: unknown[] }>("POST", "/api/fonts/fetch", { family }),
 };
 

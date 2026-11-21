@@ -67,8 +67,10 @@ def example(tmp_path_factory):
     screens.add(root, "cam", width=852, height=393, scale=2, orientation="landscape-left")
     (root / "screens" / "cam" / "index.html").write_text(LANDSCAPE_PAGE)
     script = root.parent / "turn.py"
-    script.write_text(TURN)
-    scenefile.run(root, proj.load(root).project, script, save=True)
+    script.write_text(TURN + "\nbpy.ops.wm.save_mainfile()\n")
+    import subprocess
+    from xds.render3d import find_blender
+    subprocess.run([str(find_blender()), "-b", str(root / "scene.blend"), "--python", str(script)], check=True)
 
     def change(d):
         b2 = node(d, "s2", "b2")

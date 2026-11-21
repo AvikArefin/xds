@@ -2,11 +2,11 @@
 
 import pytest
 
-from xds import library, models3d, scenefile, screens
+from xds import library, models3d, screens
 from xds import project as proj
 from xds.project import XdsError
 
-from .conftest import edit, has_blender
+from .conftest import edit
 
 IDS = {"iphone-17-pro", "macbook-pro-14"}
 
@@ -36,37 +36,6 @@ def test_resolve_stays_inside(bad):
     with pytest.raises(XdsError) as e:
         library.resolve(bad)
     assert e.value.code == "PATH_ESCAPE"
-
-
-@pytest.mark.skipif(not has_blender(), reason="needs Blender")
-def test_a_library_model_is_linked_into_a_scene_with_its_screen(blank):
-    screens.add(blank, "home", device="iphone-17-pro")
-    p = proj.load(blank).require()
-    before = (blank / "scene.blend").stat().st_size
-    r = scenefile.add_model(blank, p, "s1", name="Phone", library_id="iphone-17-pro", screen="home")
-    assert r["object"] == "Phone" and r["screens"] == ["Screen"] and r["library"] == "iphone-17-pro"
-    # linked, not copied: the model is megabytes, the file grows by its links
-    assert (blank / "scene.blend").stat().st_size - before < 1_000_000
-    assert not (blank / "assets" / "models").exists()
-    from xds.render3d import SceneRenderer
-
-    renderer = SceneRenderer()
-    try:
-        (files,) = scenefile.list_scenes(blank, p, renderer)
-    finally:
-        renderer.close()
-    assert files["scenes"][0]["screens"] == {"Screen": "home"}
-    assert [str(library.blend("iphone-17-pro"))] == files["libraries"]
-
-
-def test_add_model_errors(blank):
-    p = proj.load(blank).require()
-    with pytest.raises(XdsError) as e:
-        scenefile.add_model(blank, p, "s1", name="x", library_id="toaster")
-    assert e.value.code == "UNKNOWN_LIBRARY_MODEL"
-    with pytest.raises(XdsError) as e:
-        scenefile.add_model(blank, p, "s1", name="x", library_id="iphone-17-pro", screen="nope")
-    assert e.value.code == "UNKNOWN_SCREEN"
 
 
 def test_check_reports_unknown_library_file(blank):

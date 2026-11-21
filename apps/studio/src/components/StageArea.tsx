@@ -25,11 +25,6 @@ export function StageToolbar() {
           </button>
         ))}
       </div>
-      {mode === "render" && (
-        <button type="button" className="btn small" title="Change this slide's scene in Blender; save there and it re-renders here" onClick={() => void st.openInBlender()}>
-          Open in Blender
-        </button>
-      )}
       {mode !== "present" && mode !== "render" && (
         <>
           <IconButton icon="magnet" title="Snap (hold Alt to invert)" active={snap} onClick={st.toggleSnap} />

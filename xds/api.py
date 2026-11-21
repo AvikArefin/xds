@@ -253,26 +253,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
         project = await run_in_threadpool(document, None)
         return ok(files=await run_in_threadpool(scenefile.list_scenes, root, project, renderer()))
 
-    @app.post("/api/scenes/open")
-    async def open_scene(body: dict[str, Any]) -> dict[str, Any]:
-        """Start Blender's window on a slide's scene (`xds scene open`)."""
-        from . import scenefile
-
-        project = await run_in_threadpool(document, body)
-        return ok(**await run_in_threadpool(scenefile.open_in_blender, state.require_root(), project,
-                                            body.get("slideId")))
-
-    @app.post("/api/scenes/new")
-    async def new_scene(body: dict[str, Any]) -> dict[str, Any]:
-        """Copy a scene for a slide (`xds scene new`): `{ name, from, blend? }`."""
-        from . import scenefile
-
-        if not body.get("name") or not body.get("from"):
-            raise XdsError("BAD_REQUEST", "body needs { name, from }", status=422)
-        project = await run_in_threadpool(document, None)
-        return ok(result=await run_in_threadpool(scenefile.new_scene, state.require_root(), project,
-                                                 body["name"], source=body["from"], blend=body.get("blend")))
-
     @app.get("/api/formats")
     async def get_formats(preset: str | None = None, width: int | None = None,
                           height: int | None = None) -> dict[str, Any]:
@@ -368,22 +348,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
 
     # --- commands that change project files ---------------------------------------------------
 
-    @app.post("/api/models/import")
-    async def import_model(file: UploadFile = File(...), id: str = Form(...), scene: str = Form(...),
-                           name: str | None = Form(None), replace: bool = Form(False)) -> dict[str, Any]:
-        """A model file into a slide's scene (`xds scene add-model`)."""
-        from . import scenefile
-
-        root = state.require_root()
-        project = await run_in_threadpool(document, None)
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / Path(file.filename or "model.glb").name
-            with dest.open("wb") as f:
-                shutil.copyfileobj(file.file, f)
-            result = await run_in_threadpool(scenefile.add_model, root, project, scene, name=name or id,
-                                             file=dest, id=id, replace=replace)
-        return ok(result=result)
-
     @app.post("/api/reflow")
     async def reflow_doc(body: dict[str, Any]) -> dict[str, Any]:
         """Reflow a document (not the file) to another format; the editor commits the result."""
@@ -453,19 +417,6 @@ def create_app(root: str | Path | None = None, *, watch: bool = True, serve_stud
         from . import library
 
         return ok(models=library.models(), logos=library.logos())
-
-    @app.post("/api/models/library")
-    async def add_library_model(body: dict[str, Any]) -> dict[str, Any]:
-        """A library model into a slide's scene, linked (`xds scene add-model --library`)."""
-        from . import library, scenefile
-
-        if not body.get("model") or not body.get("scene"):
-            raise XdsError("BAD_REQUEST", "body needs { model, scene, name?, screen? }", status=422)
-        project = await run_in_threadpool(document, None)
-        name = body.get("name") or library.model(body["model"])["name"]
-        return ok(result=await run_in_threadpool(
-            scenefile.add_model, state.require_root(), project, body["scene"], name=name,
-            library_id=body["model"], screen=body.get("screen")))
 
     @app.post("/api/fonts/fetch")
     async def fetch_fonts(body: dict[str, Any]) -> dict[str, Any]:
