@@ -94,7 +94,7 @@ def test_measure_places_a_stacked_block_ink_to_ink(example):
     assert gap_px == pytest.approx(3 * U, abs=1)
     assert rows["b2"]["lineCount"] == len(rows["b2"]["lines"]) >= 1 and rows["b2"]["fitH"] > 0
     assert rows["b2"]["contrast"]["lcMin"] in (45, 60, 75)
-    assert set(report["checks"]) >= {"WIDOW", "TEXT_CLIPPED", "SPACING_OFF_SCALE"}
+    assert set(report["checks"]) >= {"WIDOW", "TEXT_CLIPPED", "SPACING_INCONSISTENT"}
     assert "LOW_CONTRAST" not in set(report["checks"])
 
 

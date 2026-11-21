@@ -34,12 +34,7 @@ def _stack(blocks: list[Block]) -> list[tuple[Block, Block, float]]:
 
 
 def groups(s: MeasuredSlide) -> list[tuple[str, list[Block]]]:
-    """Declared groups (TypeData.group), then ungrouped text blocks clustered by vertical gap.
-
-    A stack of ungrouped blocks splits into clusters wherever a gap is more than 1.5× the
-    smallest gap in the stack, or more than 6u: blocks that far apart are separate elements,
-    not a group with a loose gap.
-    """
+    """Declared groups (TypeData.group) with at least two text blocks."""
     if "groups" in s.memo:
         return s.memo["groups"]
     texts = [b for b in s.blocks if b.layer == "type"]
@@ -48,27 +43,6 @@ def groups(s: MeasuredSlide) -> list[tuple[str, list[Block]]]:
         if b.group:
             out.setdefault(b.group, []).append(b)
     result = [(name, members) for name, members in out.items() if len(members) >= 2]
-    loose = [b for b in texts if not b.group]
-    pairs = _stack(loose)
-    if pairs:
-        smallest = max(1.0, min(g for _, _, g in pairs))
-        clusters: list[list[Block]] = []
-        index: dict[str, int] = {}
-        for a, b, gap in pairs:
-            if gap > 1.5 * smallest or gap > 6 * s.guide.u:
-                continue
-            ia, ib = index.get(a.id), index.get(b.id)
-            if ia is None and ib is None:
-                clusters.append([a, b])
-                index[a.id] = index[b.id] = len(clusters) - 1
-            elif ia is not None and ib is None:
-                clusters[ia].append(b)
-                index[b.id] = ia
-            elif ib is not None and ia is None:
-                clusters[ib].append(a)
-                index[a.id] = ib
-        for c in clusters:
-            result.append((" + ".join(f"'{b.name}'" for b in c), c))
     s.memo["groups"] = result
     return result
 
@@ -77,11 +51,13 @@ def groups(s: MeasuredSlide) -> list[tuple[str, list[Block]]]:
 def align_near_miss(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     """Align exactly, or separate clearly.
 
-    Two blocks whose left, center or right edges differ by 1 to u/2 px (and none of them is
-    exactly aligned) look like a failed alignment.
+    Two vertically separated blocks whose left, center or right edges differ by 1 to u/2 px
+    (and none of them is exactly aligned) look like a failed alignment.
     """
     lo, hi = t["alignNearMiss"]
     for a, b in combinations(_layout_blocks(s), 2):
+        if a.rect.v_overlap(b.rect) > 0:
+            continue
         diffs = {"left": b.rect.x - a.rect.x, "center": b.rect.cx - a.rect.cx, "right": b.rect.x1 - a.rect.x1}
         if any(abs(d) < lo for d in diffs.values()):
             continue
@@ -132,8 +108,16 @@ def grouping_ambiguous(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
     blocks = _layout_blocks(s)
     for label, members in groups(s):
         ids = {m.id for m in members}
+        group_rect = union_all(m.rect for m in members)
+        if group_rect is None:
+            continue
         inner = max(min(a.rect.gap(b.rect) for b in members if b is not a) for a in members)
-        outside = [(a.rect.gap(o.rect), a, o) for a in members for o in blocks if o.id not in ids]
+        outside = [
+            (a.rect.gap(o.rect), a, o)
+            for a in members
+            for o in blocks
+            if o.id not in ids and (o.rect.h_overlap(group_rect) > 0 or o.rect.v_overlap(group_rect) > 0)
+        ]
         if not outside:
             continue
         gap_out, a, o = min(outside, key=lambda x: x[0])
@@ -153,11 +137,17 @@ def grouping_ambiguous(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
 
 @rule("SPACING_INCONSISTENT", family=FAMILY, severity="warn", thresholds=("spacingVariation",))
 def spacing_inconsistent(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """Rhythm: gaps in one stack should be equal.
+    """Rhythm: gaps in a homogeneous stack should be equal.
 
-    In a stack of ≥ 3 blocks of the same group, gaps that differ by more than 20 %.
+    In a stack of ≥ 3 blocks of the same group and typographic level, gaps that differ by more
+    than 20 %. Mixed-level groups (e.g. kicker + headline + body) are exempt because hierarchy
+    intentionally uses different gaps.
     """
     for label, members in groups(s):
+        member_ids = {m.id for m in members}
+        levels = {n.level for n in s.text_nodes if n.id in member_ids and n.level}
+        if len(levels) > 1:
+            continue
         pairs = _stack(members)
         if len(pairs) < 2:
             continue
@@ -174,29 +164,6 @@ def spacing_inconsistent(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
             expected={"maxVariation": t["spacingVariation"]},
             fix=f"Use one gap ({target}px) between all blocks; e.g. " + s.move_fix(b.id, dy=target - gap),
             edits=s.move_edits(b.id, dy=target - gap),
-        )
-
-
-@rule("SPACING_OFF_SCALE", family=FAMILY, severity="info", thresholds=("unit", "spacingTolerance"))
-def spacing_off_scale(s: MeasuredSlide, t: Thresholds) -> Iterator[Hit]:
-    """A consistent spacing scale: vertical gaps are multiples of u.
-
-    Each gap between vertically adjacent text or image blocks should be within spacingTolerance
-    px of a multiple of u. Gaps beyond the top of the spacing scale are open space, not rhythm.
-    """
-    largest = s.guide.spacing_scale[-1]
-    for a, b, gap in _stack(_layout_blocks(s)):
-        if gap <= 0 or gap > largest:
-            continue
-        nearest = max(t.u, round(gap / t.u) * t.u)
-        if abs(gap - nearest) <= t["spacingTolerance"]:
-            continue
-        yield Hit(
-            nodes=[a.id, b.id], region=a.rect.gap_region(b.rect),
-            message=f"The {gap:.0f}px gap between '{a.name}' and '{b.name}' is off the {t.u}px scale.",
-            measured={"gapPx": round(gap, 1)}, expected={"gapPx": nearest},
-            fix=s.move_fix(b.id, dy=nearest - gap) + f" (gap {nearest}px)",
-            edits=s.move_edits(b.id, dy=nearest - gap),
         )
 
 

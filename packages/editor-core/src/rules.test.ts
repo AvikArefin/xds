@@ -6,7 +6,7 @@ import { LIVE_RULES, gapRegion, liveFindings, rectGap, type LiveGuide, type Live
 const AUDIT_RULES = [
   "TEXT_OVERLAP", "TEXT_CROWDED", "TEXT_OVER_SUBJECT", "TEXT_OVER_IMAGE", "SUBJECT_MASKED", "SUBJECT_CROPPED",
   "TEXT_CLIPPED", "IN_SAFE_ZONE", "OUTSIDE_MARGIN", "EDGES_KISSING",
-  "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "GROUPING_AMBIGUOUS", "SPACING_INCONSISTENT", "SPACING_OFF_SCALE", "MARGINS_UNEVEN",
+  "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "GROUPING_AMBIGUOUS", "SPACING_INCONSISTENT", "MARGINS_UNEVEN",
   "TEXT_TOO_SMALL", "TEXT_TOO_LARGE", "HIERARCHY_WEAK", "SIZE_NEAR_MISS", "TOO_MANY_SIZES", "TOO_MANY_FAMILIES",
   "LINE_LENGTH", "TOO_MANY_LINES", "LINE_HEIGHT", "WIDOW", "BAD_RAG", "CENTERED_LONG_TEXT", "CAPS_UNTRACKED", "TOO_MANY_WORDS",
   "LOW_CONTRAST", "LOW_CONTRAST_MARGINAL", "BUSY_BACKGROUND", "DECORATIVE_INVISIBLE",
@@ -151,19 +151,18 @@ describe("spacing", () => {
   });
 
   it("a stacked block's move edit becomes its gap", () => {
-    const b = text("b", 64, 300, 300, ["two"], { stack: { axis: "y", path: "layout.stack.gap", dir: 1, gap: 2 } });
-    const f = rules([text("a", 64, 100, 400, ["one"]), { ...b, rect: { ...b.rect, y: 152 }, lines: [{ x: 64, y: 152, w: 300, h: 32 }] }]);
-    const off = f.find((x) => x.rule === "SPACING_OFF_SCALE");
-    expect(off?.edits).toEqual([{ nodeId: "b", path: "layout.stack.gap", value: expect.any(Number) }]);
+    const b = text("b", 64, 136, 300, ["two"], { stack: { axis: "y", path: "layout.stack.gap", dir: 1, gap: 0.5 } });
+    const f = rules([text("a", 64, 100, 400, ["one"]), b]);
+    const crowded = f.find((x) => x.rule === "TEXT_CROWDED");
+    expect(crowded?.edits).toEqual([{ nodeId: "b", path: "layout.stack.gap", value: expect.any(Number) }]);
   });
 
-  it("SPACING_OFF_SCALE and SPACING_INCONSISTENT / GROUPING_AMBIGUOUS on declared groups", () => {
-    // gaps: a→b 24 (on scale), b→c 37 (off)
+  it("SPACING_INCONSISTENT / GROUPING_AMBIGUOUS on declared groups", () => {
+    // gaps: a→b 24, b→c 37
     const a = text("a", 64, 100, 400, ["one"], { group: "g" });
     const b = text("b", 64, 156, 400, ["two"], { group: "g" });
     const c = text("c", 64, 225, 400, ["three"], { group: "g" });
     const f = ids([a, b, c]);
-    expect(f).toContain("SPACING_OFF_SCALE");
     expect(f).toContain("SPACING_INCONSISTENT");
     // an outsider closer than the inner gaps
     const d = text("d", 64, 270, 400, ["four"]);

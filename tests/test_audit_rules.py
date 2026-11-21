@@ -302,12 +302,12 @@ def test_edits_mirror_the_fix_text(tmp_path):
 def test_stacked_block_edit_is_its_gap(tmp_path):
     c = Case(tmp_path)
     c.text("a", 64, 200, ["Top line"], size=72, widths=[400], group="g")
-    c.text("b", 64, 200 + 79 + 21, ["Below"], size=40, level="subhead", widths=[300], weight=500, group="g")
-    c.nodes[-1]["layout"] = {"stack": {"below": "a", "gap": 2.5}}
-    f = rules_of(c.run())["SPACING_OFF_SCALE"][0]
+    c.text("b", 64, 200 + 79 + 4, ["Below"], size=40, level="subhead", widths=[300], weight=500, group="g")
+    c.nodes[-1]["layout"] = {"stack": {"below": "a", "gap": 0.5}}
+    f = rules_of(c.run())["TEXT_CROWDED"][0]
     (e,) = f.edits
     assert e.node_id == "b" and e.path == "layout.stack.gap" and "layout.stack.gap to" in f.fix
-    assert abs(e.value - 3) < 1e-9  # 24 px = 3u
+    assert abs(e.value - 2.5) < 1e-9  # 20 px = 2.5u (0.5 * 40px)
 
 
 def test_advice_only_fixes_have_no_edits(tmp_path):

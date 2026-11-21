@@ -25,7 +25,7 @@ from .models import Finding, MeasuredNode, Project, SlideMeasure, TypeNode
 TEXT_RULES = frozenset(
     {name for name, spec in registry.RULES.items() if spec.family == "type"}
     | {"TEXT_OVERLAP", "TEXT_CROWDED", "TEXT_CLIPPED", "IN_SAFE_ZONE", "OUTSIDE_MARGIN",
-       "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "SPACING_INCONSISTENT", "SPACING_OFF_SCALE"}
+       "ALIGN_NEAR_MISS", "MARGIN_NEAR_MISS", "SPACING_INCONSISTENT"}
 )
 
 Progress = Callable[[str], None]

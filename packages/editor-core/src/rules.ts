@@ -88,7 +88,6 @@ export const LIVE_RULES = [
   "MARGIN_NEAR_MISS",
   "GROUPING_AMBIGUOUS",
   "SPACING_INCONSISTENT",
-  "SPACING_OFF_SCALE",
   "POSITION_NEAR_MISS",
   "TOO_MANY_ELEMENTS",
   "TEXT_TOO_SMALL",
@@ -114,7 +113,6 @@ const FAMILY: Record<LiveRule, string> = {
   MARGIN_NEAR_MISS: "spacing",
   GROUPING_AMBIGUOUS: "spacing",
   SPACING_INCONSISTENT: "spacing",
-  SPACING_OFF_SCALE: "spacing",
   POSITION_NEAR_MISS: "composition",
   TOO_MANY_ELEMENTS: "composition",
   TEXT_TOO_SMALL: "type",
@@ -138,7 +136,6 @@ const PRINCIPLE: Record<LiveRule, string> = {
   MARGIN_NEAR_MISS: "Snap to the margin.",
   GROUPING_AMBIGUOUS: "Gestalt proximity: related things sit closer than unrelated ones.",
   SPACING_INCONSISTENT: "Rhythm: gaps in one stack should be equal.",
-  SPACING_OFF_SCALE: "A consistent spacing scale: vertical gaps are multiples of u.",
   POSITION_NEAR_MISS: "Commit to the center or to a third.",
   TOO_MANY_ELEMENTS: "A glance takes in a handful of things; more is clutter.",
   TEXT_TOO_SMALL: "Legibility on the device: text below its level's minimum can't be read where it's seen.",
@@ -555,6 +552,7 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
         for (let j = i + 1; j < blocks.length; j++) {
           const a = blocks[i];
           const b = blocks[j];
+          if (vOverlap(a.rect, b.rect) > 0) continue;
           const diffs: [string, number][] = [
             ["left", b.rect.x - a.rect.x],
             ["center", cx(b.rect) - cx(a.rect)],
@@ -610,8 +608,14 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
       const blocks = s.layoutBlocks();
       for (const [label, members] of s.groups()) {
         const ids = new Set(members.map((m) => m.id));
+        const groupRect = unionAll(members.map((m) => m.rect));
+        if (!groupRect) continue;
         const inner = Math.max(...members.map((a) => Math.min(...members.filter((b) => b !== a).map((b) => rectGap(a.rect, b.rect)))));
-        const outside = members.flatMap((a) => blocks.filter((o) => !ids.has(o.id)).map((o) => [rectGap(a.rect, o.rect), o] as const));
+        const outside = members.flatMap((a) =>
+          blocks
+            .filter((o) => !ids.has(o.id) && (hOverlap(o.rect, groupRect) > 0 || vOverlap(o.rect, groupRect) > 0))
+            .map((o) => [rectGap(a.rect, o.rect), o] as const),
+        );
         if (!outside.length) continue;
         const [gapOut, o] = outside.reduce((p, q) => (q[0] < p[0] ? q : p));
         const limit = s.t.groupingRatio * gapOut;
@@ -631,6 +635,8 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
     run: (s) => {
       const out: Hit[] = [];
       for (const [label, members] of s.groups()) {
+        const levels = new Set(members.map((m) => s.text.find((t) => t.id === m.id)?.level).filter(Boolean));
+        if (levels.size > 1) continue;
         const pairs = Live.stack(members);
         if (pairs.length < 2) continue;
         const gaps = pairs.map((p) => p[2]);
@@ -645,27 +651,6 @@ const RULES: Record<LiveRule, { severity: Severity; run: Rule }> = {
           message: `Gaps in group ${label} vary from ${f0(lo)} to ${f0(hi)}px.`,
           fix: `Use one gap (${target}px) between all blocks; e.g. ${s.moveFix(b.id, 0, target - gap)}`,
           edits: s.moveEdits(b.id, 0, target - gap),
-        });
-      }
-      return out;
-    },
-  },
-  SPACING_OFF_SCALE: {
-    severity: "info",
-    run: (s) => {
-      const out: Hit[] = [];
-      const scale = s.g.spacingScale?.length ? s.g.spacingScale : [s.t.u, 2, 3, 4, 6, 8, 12, 16].map((k, i) => (i ? k * s.t.u : k));
-      const largest = scale[scale.length - 1];
-      for (const [a, b, gap] of Live.stack(s.layoutBlocks())) {
-        if (gap <= 0 || gap > largest) continue;
-        const nearest = Math.max(s.t.u, Math.round(gap / s.t.u) * s.t.u);
-        if (Math.abs(gap - nearest) <= s.t.spacingTolerance) continue;
-        out.push({
-          nodes: [a.id, b.id],
-          region: gapRegion(a.rect, b.rect),
-          message: `The ${f0(gap)}px gap between '${a.name}' and '${b.name}' is off the ${s.t.u}px scale.`,
-          fix: `${s.moveFix(b.id, 0, nearest - gap)} (gap ${nearest}px)`,
-          edits: s.moveEdits(b.id, 0, nearest - gap),
         });
       }
       return out;
