@@ -14,8 +14,8 @@
  * A drag is one gesture: the store's history is paused while it runs and gets one undo step at
  * the end.
  */
-import { useRef, useState } from "react";
-import type { Box, Layer, Node } from "@xds/protocol";
+import { useEffect, useRef, useState } from "react";
+import type { Box, Layer, Node, TypeNode } from "@xds/protocol";
 import {
   connectorIntent,
   pxRectToBox,
@@ -32,6 +32,8 @@ import {
 } from "@xds/editor-core";
 import { boxBoundsPx, boxPx, nodeLabel, pointInBox, slideNodes, useActiveSlide, useStudio } from "../../store";
 import { layoutGuide } from "../../stage/SlideStage";
+import { typeTextStyle } from "../../stage/TypeLayer";
+import { effectiveTypeStyle } from "../../stage/typeStyle";
 import { GapReadouts } from "./GapReadouts";
 import { SnapLinesOverlay } from "./Overlays";
 import { GroupOverlay } from "./GroupOverlay";
@@ -50,7 +52,21 @@ type Drag =
   | { kind: "rotate"; id: string; cx: number; cy: number; box: Box }
   | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; additive: boolean; base: string[] };
 
-export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: number; zoom: number }) {
+export function Overlay2D({
+  layer,
+  W,
+  H,
+  zoom,
+  editingNodeId,
+  onEditingNodeChange,
+}: {
+  layer: Layer;
+  W: number;
+  H: number;
+  zoom: number;
+  editingNodeId?: string | null;
+  onEditingNodeChange?: (id: string | null) => void;
+}) {
   const slide = useActiveSlide();
   const selectedIds = useStudio((s) => s.selectedIds);
   const locked = useStudio((s) => s.locked);
@@ -336,6 +352,33 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
   const z = zoom;
   const groupRect = selected.length > 1 ? rectsBounds(selected.map((n) => boxBoundsPx(n.box, W, H))) : null;
   const hover = hoverId && !selectedIds.includes(hoverId) ? layerNodes.find((n) => n.id === hoverId) : null;
+  const editingNode =
+    layer === "type" && !readOnly && editingNodeId
+      ? (layerNodes.find((n): n is TypeNode => n.id === editingNodeId && n.layer === "type" && !locked[n.id]) ?? null)
+      : null;
+
+  // Exit inline editing if the node is deselected, deleted, locked, or we leave text mode.
+  useEffect(() => {
+    if (editingNodeId && (!editingNode || !selectedIds.includes(editingNodeId))) {
+      onEditingNodeChange?.(null);
+    }
+  }, [editingNodeId, editingNode, selectedIds, onEditingNodeChange]);
+
+  // Press Enter when a single unlocked text node is selected to edit its text directly on the canvas.
+  useEffect(() => {
+    if (layer !== "type" || readOnly || editingNode) return;
+    if (selected.length !== 1 || selected[0].layer !== "type" || locked[selected[0].id]) return;
+    const id = selected[0].id;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      onEditingNodeChange?.(id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [layer, readOnly, editingNode, selected, locked, onEditingNodeChange]);
 
   const outline = (n: BoxNode, cls: string, withHandles: boolean) => {
     const r = boxPx(n.box, W, H);
@@ -377,10 +420,16 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       onDoubleClick={(e) => {
         const p = toCanvas(e as unknown as React.PointerEvent);
         const hit = hitTest(p.x, p.y);
-        const g = hit && groupOf(hit);
-        if (hit && g) {
+        if (!hit) return;
+        const g = groupOf(hit);
+        if (g && g !== entered) {
           setEntered(g);
           useStudio.getState().select([hit.id]);
+          return;
+        }
+        if (hit.layer === "type" && !readOnly && !locked[hit.id]) {
+          useStudio.getState().select([hit.id]);
+          onEditingNodeChange?.(hit.id);
         }
       }}
     >
@@ -390,13 +439,25 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       {selected.length > 0 && <GroupOverlay ids={selected.map((n) => n.id)} W={W} H={H} zoom={z} />}
       {hover && outline(hover, "hover-box", false)}
       {selected.map((n) =>
-        outline(n, `sel-box${locked[n.id] ? " locked" : ""}`, selected.length === 1 && !readOnly && !locked[n.id]),
+        outline(
+          n,
+          `sel-box${locked[n.id] ? " locked" : ""}${editingNode?.id === n.id ? " editing" : ""}`,
+          selected.length === 1 && !readOnly && !locked[n.id] && editingNode?.id !== n.id,
+        ),
       )}
       {groupRect && (
         <div className="group-box" style={{ left: groupRect.x * z, top: groupRect.y * z, width: groupRect.w * z, height: groupRect.h * z }} />
       )}
-      {selected.length === 1 && !readOnly && !locked[selected[0].id] && !connect && (
+      {selected.length === 1 && !readOnly && !locked[selected[0].id] && !connect && !editingNode && (
         <Knobs rect={rectOf(selected[0])} rotation={selected[0].box.rotation ?? 0} zoom={z} />
+      )}
+      {editingNode && project && (
+        <InlineTextEditor
+          node={editingNode}
+          rect={rectOf(editingNode)}
+          zoom={z}
+          onClose={() => onEditingNodeChange?.(null)}
+        />
       )}
       {connect && (
         <ConnectPreview
@@ -417,6 +478,87 @@ export function Overlay2D({ layer, W, H, zoom }: { layer: Layer; W: number; H: n
       {marquee && (
         <div className="marquee" style={{ left: marquee.x * z, top: marquee.y * z, width: marquee.w * z, height: marquee.h * z }} />
       )}
+    </div>
+  );
+}
+
+/** Inline text editor positioned directly over a TypeNode on the canvas. */
+function InlineTextEditor({
+  node,
+  rect,
+  zoom,
+  onClose,
+}: {
+  node: TypeNode;
+  rect: PxRect;
+  zoom: number;
+  onClose: () => void;
+}) {
+  const project = useStudio((s) => s.project)!;
+  const guide = useStudio((s) => s.guide);
+  const fitted = useStudio((s) => s.fitted[node.id]);
+  const [text, setText] = useState(node.data.text);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const committed = useRef(false);
+
+  const base = effectiveTypeStyle(node.data, project, null, guide);
+  const style = fitted !== undefined ? { ...base, size: fitted } : base;
+  const textCss = typeTextStyle(style, node.data.align);
+  const v = node.data.valign ?? "top";
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, []);
+
+  const commit = (val: string) => {
+    if (committed.current) return;
+    committed.current = true;
+    if (val !== node.data.text) useStudio.getState().patchData([node.id], { text: val });
+    onClose();
+  };
+
+  return (
+    <div
+      className="inline-text-wrap"
+      style={{
+        left: rect.x * zoom,
+        top: rect.y * zoom,
+        width: rect.w,
+        height: rect.h,
+        transform: `scale(${zoom})${node.box.rotation ? ` rotate(${node.box.rotation}deg)` : ""}`,
+        justifyContent: v === "middle" ? "center" : v === "bottom" ? "flex-end" : "flex-start",
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <textarea
+        ref={ref}
+        className="inline-text-editor"
+        value={text}
+        spellCheck={false}
+        style={{
+          ...textCss,
+          whiteSpace: node.data.fitWidth ? "pre" : "pre-wrap",
+          caretColor: style.color,
+        }}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => commit(text)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            committed.current = true;
+            onClose();
+          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            commit(text);
+          }
+        }}
+      />
     </div>
   );
 }

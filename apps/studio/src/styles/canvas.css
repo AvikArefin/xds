@@ -99,6 +99,26 @@
   top: 0;
   transform-origin: 0 0;
 }
+.inline-text-wrap {
+  position: absolute;
+  transform-origin: 0 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 15;
+  pointer-events: auto;
+}
+.inline-text-editor {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  overflow: visible;
+  background: transparent;
+  box-sizing: border-box;
+}
 .mode-render .stage-frame {
   cursor: grab;
 }

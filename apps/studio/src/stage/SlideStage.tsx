@@ -71,6 +71,8 @@ export interface SlideStageProps {
   onStatus?: (s: StageStatus) => void;
   /** Filled with imperative access (render page / measure). */
   handleRef?: { current: StageHandle | null };
+  /** Node currently being edited inline on the canvas. */
+  editingNodeId?: string | null;
   className?: string;
 }
 
@@ -207,6 +209,7 @@ export function SlideStage(props: SlideStageProps) {
                     placements={placements}
                     needsInk={needsInk || mode === "editor"}
                     onInk={onInk}
+                    editingNodeId={props.editingNodeId}
                   />
                 )}
                 {props.layerOverlay?.[layer] && (

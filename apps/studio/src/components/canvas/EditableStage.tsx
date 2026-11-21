@@ -34,6 +34,7 @@ export function EditableStage() {
   const setFitted = useStudio((s) => s.setFitted);
   const setInk = useStudio((s) => s.setInk);
   const [hoverFinding, setHoverFinding] = useState<Finding | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const sceneUrl = useStudio((s) => s.scenes[s.activeSlideId]?.image?.url);
   const [status, setStatus] = useState<{ waiting: string[]; error: string | null }>({ waiting: [], error: null });
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -146,6 +147,7 @@ export function EditableStage() {
               onLayout={syncLayout}
               onFit={setFitted}
               onInk={setInk}
+              editingNodeId={editingNodeId}
             />
           </div>
           {showGuides && guide && mode !== "present" && <GuidesOverlay guide={guide} W={W} H={H} zoom={zoom} />}
@@ -153,7 +155,9 @@ export function EditableStage() {
           {findings.length > 0 && (
             <AuditOverlay findings={findings} W={W} H={H} zoom={zoom} hover={hoverFinding} highlight={highlight} />
           )}
-          {mode !== "present" && mode !== "render" && <Overlay2D layer={mode} W={W} H={H} zoom={zoom} />}
+          {mode !== "present" && mode !== "render" && (
+            <Overlay2D layer={mode} W={W} H={H} zoom={zoom} editingNodeId={editingNodeId} onEditingNodeChange={setEditingNodeId} />
+          )}
         </div>
       </div>
       {(status.error || status.waiting.length > 0) && (

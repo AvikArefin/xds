@@ -115,6 +115,8 @@ export interface TypeLayerProps {
   needsInk?: boolean;
   /** Called with every text block's ink for the current layout, keyed by the layout key. */
   onInk?: (ink: Map<string, TextInk>, key: string) => void;
+  /** Node currently being edited inline on the canvas (hidden here so the editor textarea replaces it). */
+  editingNodeId?: string | null;
 }
 
 /** The spacing unit stacks are measured in: the guide's, else the format's default (s / 135). */
@@ -184,7 +186,7 @@ function strokeStyle(node: TypeNode, style: EffectiveTypeStyle, project: Project
   } as CSSProperties;
 }
 
-export function TypeLayer({ project, nodes, background, guide, width, height, placements, needsInk, onInk }: TypeLayerProps) {
+export function TypeLayer({ project, nodes, background, guide, width, height, placements, needsInk, onInk, editingNodeId }: TypeLayerProps) {
   const u = stackUnit(project, guide);
   const base = useMemo(
     () => nodes.map((n) => ({ node: n, style: effectiveTypeStyle(n.data, project, background, guide) })),
@@ -364,6 +366,7 @@ export function TypeLayer({ project, nodes, background, guide, width, height, pl
               height: b.h,
               transform: b.rotation ? `rotate(${b.rotation}deg)` : undefined,
               opacity: b.opacity,
+              visibility: node.id === editingNodeId ? "hidden" : undefined,
               display: "flex",
               flexDirection: "column",
               justifyContent: v === "middle" ? "center" : v === "bottom" ? "flex-end" : "flex-start",
