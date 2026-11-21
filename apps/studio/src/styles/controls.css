@@ -160,11 +160,52 @@
   gap: 2px 8px;
 }
 .row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--text-dim);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.row.overridden .row-label {
+  color: var(--accent);
+}
+.num.overridden {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+.num.overridden .num-label {
+  color: var(--accent);
+}
+.check-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.check-wrap.overridden .check {
+  color: var(--accent);
+}
+.field-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: none;
+}
+.field-reset:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.num .field-reset {
+  margin-right: 2px;
 }
 .row-control {
   min-width: 0;

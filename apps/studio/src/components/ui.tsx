@@ -65,10 +65,41 @@ export function Section({
   );
 }
 
-export function Row({ label, children, hint }: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
+export function Row({
+  label,
+  children,
+  hint,
+  overridden,
+  onReset,
+  disabled,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  hint?: ReactNode;
+  overridden?: boolean;
+  onReset?: () => void;
+  disabled?: boolean;
+}) {
   return (
-    <div className="row">
-      <label className="row-label">{label}</label>
+    <div className={`row${overridden ? " overridden" : ""}`}>
+      <label className="row-label">
+        <span>{label}</span>
+        {overridden && onReset && !disabled && (
+          <button
+            type="button"
+            className="field-reset"
+            title="Reset to role"
+            aria-label={`Reset ${typeof label === "string" ? label : "property"} to role`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onReset();
+            }}
+          >
+            <Icon name="reset" size={10} />
+          </button>
+        )}
+      </label>
       <div className="row-control">{children}</div>
       {hint !== undefined && <span className="row-hint">{hint}</span>}
     </div>
@@ -105,6 +136,8 @@ export function NumberField({
   disabled,
   title,
   width,
+  overridden,
+  onReset,
 }: {
   label?: ReactNode;
   value: Maybe<number>;
@@ -122,6 +155,8 @@ export function NumberField({
   disabled?: boolean;
   title?: string;
   width?: number;
+  overridden?: boolean;
+  onReset?: () => void;
 }) {
   const shown = value === MIXED ? "" : value === undefined ? "" : fmt(value, step);
   const [text, setText] = useState(shown);
@@ -230,7 +265,7 @@ export function NumberField({
   return (
     <div
       ref={rootRef}
-      className={`num${out ? " out" : ""}${disabled ? " disabled" : ""}${focused ? " focused" : ""}${scrubbing ? " scrubbing" : ""}`}
+      className={`num${out ? " out" : ""}${overridden ? " overridden" : ""}${disabled ? " disabled" : ""}${focused ? " focused" : ""}${scrubbing ? " scrubbing" : ""}`}
       title={title ?? (disabled ? undefined : "Drag to scrub, click to type")}
       style={width ? { width } : undefined}
       onPointerDown={onPointerDown}
@@ -269,6 +304,21 @@ export function NumberField({
         }}
       />
       {unit && <span className="num-unit">{unit}</span>}
+      {overridden && onReset && !disabled && (
+        <button
+          type="button"
+          className="field-reset"
+          title="Reset to role"
+          aria-label={`Reset ${typeof label === "string" ? label : "value"} to role`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onReset();
+          }}
+        >
+          <Icon name="reset" size={10} />
+        </button>
+      )}
       {tracked && (
         <span className="num-track" aria-hidden="true">
           <span className={`num-fill${value === undefined ? " inherited" : ""}`} style={{ width: `${(ratio * 100).toFixed(2)}%` }} />
@@ -556,25 +606,42 @@ export function Checkbox({
   onChange,
   label,
   disabled,
+  overridden,
+  onReset,
 }: {
   checked: boolean | typeof MIXED;
   onChange: (v: boolean) => void;
   label?: ReactNode;
   disabled?: boolean;
+  overridden?: boolean;
+  onReset?: () => void;
 }) {
   return (
-    <label className="check">
-      <input
-        type="checkbox"
-        checked={checked === true}
-        ref={(el) => {
-          if (el) el.indeterminate = checked === MIXED;
-        }}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      {label && <span>{label}</span>}
-    </label>
+    <span className={`check-wrap${overridden ? " overridden" : ""}`}>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={checked === true}
+          ref={(el) => {
+            if (el) el.indeterminate = checked === MIXED;
+          }}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        {label && <span>{label}</span>}
+      </label>
+      {overridden && onReset && !disabled && (
+        <button
+          type="button"
+          className="field-reset"
+          title="Reset to role"
+          aria-label={`Reset ${typeof label === "string" ? label : "option"} to role`}
+          onClick={onReset}
+        >
+          <Icon name="reset" size={10} />
+        </button>
+      )}
+    </span>
   );
 }
 

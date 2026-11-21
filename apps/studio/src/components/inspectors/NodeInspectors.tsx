@@ -126,6 +126,20 @@ export function TransformInspector({ nodes }: { nodes: BoxNode[] }) {
   );
 }
 
+const ROLE_OVERRIDE_KEYS = [
+  "size",
+  "scale",
+  "weight",
+  "lineHeight",
+  "letterSpacing",
+  "color",
+  "uppercase",
+  "italic",
+  "wrap",
+] as const;
+
+type RoleOverrideKey = (typeof ROLE_OVERRIDE_KEYS)[number];
+
 export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
   const project = useStudio((s) => s.project)!;
   const guide = useStudio((s) => s.guide);
@@ -140,11 +154,31 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
   const band = shared(styles, (s) => s.band);
   const b = band && band !== MIXED ? band : undefined;
   const set = (k: string, v: unknown) => patchData(ids, { [k]: v });
+  const isOverridden = (k: RoleOverrideKey) => nodes.some((n) => n.data[k] !== undefined);
+  const resetKey = (k: RoleOverrideKey) => patchData(ids, {}, [k]);
+  const overrideCount = ROLE_OVERRIDE_KEYS.filter(isOverridden).length;
+  const resetAll = () => patchData(ids, {}, [...ROLE_OVERRIDE_KEYS]);
   const text = d("text");
   const level = eff("level");
 
   return (
-    <Section title="Text">
+    <Section
+      title="Text"
+      actions={
+        overrideCount > 0 ? (
+          <button
+            type="button"
+            className="link-btn"
+            disabled={readOnly}
+            title="Clear all property overrides and follow the role"
+            onClick={resetAll}
+          >
+            <Icon name="reset" size={11} />
+            Reset to role ({overrideCount})
+          </button>
+        ) : undefined
+      }
+    >
       <TextField
         multiline
         value={text === MIXED ? "" : (text as string) ?? ""}
@@ -193,6 +227,8 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           unit="px"
           min={1}
           disabled={readOnly}
+          overridden={isOverridden("size")}
+          onReset={() => resetKey("size")}
           title="Empty = Scale × the role's size (or the band default); with Fit width, the fitted size"
           onChange={(v) => (v === undefined ? set("size", undefined) : patchData(ids, { size: v }, ["scale"]))}
         />
@@ -207,6 +243,8 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           range={[0.5, 2]}
           rangeLabel={false}
           disabled={readOnly}
+          overridden={isOverridden("scale")}
+          onReset={() => resetKey("scale")}
           title="× the role's size; it holds in every format (a Size in px wins)"
           onChange={(v) => (v === undefined ? set("scale", undefined) : patchData(ids, { scale: v }, ["size"]))}
         />
@@ -218,6 +256,8 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           min={100}
           max={900}
           disabled={readOnly}
+          overridden={isOverridden("weight")}
+          onReset={() => resetKey("weight")}
           onChange={(v) => set("weight", v)}
         />
         <NumberField
@@ -229,6 +269,8 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           max={3}
           range={b ? b.line_height : undefined}
           disabled={readOnly}
+          overridden={isOverridden("lineHeight")}
+          onReset={() => resetKey("lineHeight")}
           onChange={(v) => set("lineHeight", v)}
         />
         <NumberField
@@ -238,10 +280,12 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           step={0.01}
           unit="em"
           disabled={readOnly}
+          overridden={isOverridden("letterSpacing")}
+          onReset={() => resetKey("letterSpacing")}
           onChange={(v) => set("letterSpacing", v)}
         />
       </div>
-      <Row label="Color">
+      <Row label="Color" overridden={isOverridden("color")} onReset={() => resetKey("color")} disabled={readOnly}>
         <ColorTokenSelect
           project={project}
           value={d("color") as string | undefined | typeof MIXED}
@@ -256,9 +300,18 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           label="Uppercase"
           checked={eff("uppercase") as boolean | typeof MIXED}
           disabled={readOnly}
+          overridden={isOverridden("uppercase")}
+          onReset={() => resetKey("uppercase")}
           onChange={(v) => set("uppercase", v)}
         />
-        <Checkbox label="Italic" checked={eff("italic") as boolean | typeof MIXED} disabled={readOnly} onChange={(v) => set("italic", v)} />
+        <Checkbox
+          label="Italic"
+          checked={eff("italic") as boolean | typeof MIXED}
+          disabled={readOnly}
+          overridden={isOverridden("italic")}
+          onReset={() => resetKey("italic")}
+          onChange={(v) => set("italic", v)}
+        />
         <Checkbox
           label="Decorative"
           checked={(d("decorative") as boolean | undefined | typeof MIXED) ?? false}
@@ -266,7 +319,13 @@ export function TypeInspector({ nodes }: { nodes: TypeNode[] }) {
           onChange={(v) => set("decorative", v || undefined)}
         />
       </div>
-      <Row label="Wrap" hint="balance: even lines (headlines) · pretty: no lone last word">
+      <Row
+        label="Wrap"
+        hint="balance: even lines (headlines) · pretty: no lone last word"
+        overridden={isOverridden("wrap")}
+        onReset={() => resetKey("wrap")}
+        disabled={readOnly}
+      >
         <Segmented
           value={(() => {
             const v = eff("wrap");
