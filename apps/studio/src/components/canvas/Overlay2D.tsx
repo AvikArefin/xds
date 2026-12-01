@@ -50,7 +50,8 @@ type Drag =
   | { kind: "connect"; id: string; side: Side; x: number; y: number; intent: ConnectorIntent | null }
   | { kind: "resize"; id: string; handle: Handle; x0: number; y0: number; box: Box }
   | { kind: "rotate"; id: string; cx: number; cy: number; box: Box }
-  | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; additive: boolean; base: string[] };
+  | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number; additive: boolean; base: string[] }
+  | { kind: "createText"; x0: number; y0: number; x1: number; y1: number };
 
 export function Overlay2D({
   layer,
@@ -73,9 +74,11 @@ export function Overlay2D({
   const snap = useStudio((s) => s.snap);
   const guide = useStudio((s) => s.guide);
   const readOnly = useStudio((s) => s.readOnly);
+  const textTool = useStudio((s) => s.textTool);
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [marquee, setMarquee] = useState<PxRect | null>(null);
+  const [createRect, setCreateRect] = useState<PxRect | null>(null);
   const [snapLines, setSnapLines] = useState<SnapLine[]>([]);
   /** The block being moved or resized, for the gap readouts. */
   const [dragRect, setDragRect] = useState<{ rect: PxRect; others: PxRect[] } | null>(null);
@@ -134,6 +137,10 @@ export function Overlay2D({
     const handle = target.dataset.handle as Handle | "rot" | undefined;
     const knob = target.dataset.knob as Side | undefined;
     ref.current!.setPointerCapture(e.pointerId);
+    if (layer === "type" && textTool && !readOnly) {
+      drag.current = { kind: "createText", x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      return;
+    }
     if (knob && selected.length === 1 && !readOnly && !locked[selected[0].id]) {
       drag.current = { kind: "connect", id: selected[0].id, side: knob, x: p.x, y: p.y, intent: null };
       return;
@@ -312,6 +319,15 @@ export function Overlay2D({
           .map((n) => n.id);
         st.select([...new Set([...d.base, ...inside])]);
       }
+    } else if (d.kind === "createText") {
+      d.x1 = p.x;
+      d.y1 = p.y;
+      const w = Math.abs(d.x1 - d.x0);
+      if (w * zoom > 6) {
+        setCreateRect({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w, h: Math.max(32, Math.abs(d.y1 - d.y0)) });
+      } else {
+        setCreateRect(null);
+      }
     }
   };
 
@@ -321,9 +337,16 @@ export function Overlay2D({
     setSnapLines([]);
     setDragRect(null);
     setMarquee(null);
+    setCreateRect(null);
     setConnect(null);
     if (!d) return;
     const st = useStudio.getState();
+    if (d.kind === "createText") {
+      const w = Math.abs(d.x1 - d.x0);
+      if (w >= 24) st.addTextAt(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), w);
+      else st.addTextAt(d.x0, d.y0);
+      return;
+    }
     if (d.kind === "connect") {
       const node = all.find((n) => n.id === d.id);
       const intent = d.intent;
@@ -410,7 +433,7 @@ export function Overlay2D({
   return (
     <div
       ref={ref}
-      className="overlay interact"
+      className={`overlay interact${layer === "type" && textTool && !readOnly ? " tool-text" : ""}`}
       style={{ width: W * z, height: H * z }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -478,6 +501,12 @@ export function Overlay2D({
       {marquee && (
         <div className="marquee" style={{ left: marquee.x * z, top: marquee.y * z, width: marquee.w * z, height: marquee.h * z }} />
       )}
+      {createRect && (
+        <div
+          className="create-text-preview"
+          style={{ left: createRect.x * z, top: createRect.y * z, width: createRect.w * z, height: createRect.h * z }}
+        />
+      )}
     </div>
   );
 }
@@ -516,7 +545,13 @@ function InlineTextEditor({
   const commit = (val: string) => {
     if (committed.current) return;
     committed.current = true;
-    if (val !== node.data.text) useStudio.getState().patchData([node.id], { text: val });
+    const st = useStudio.getState();
+    if (!node.data.text && !val.trim()) {
+      st.select([node.id]);
+      st.deleteSelection();
+    } else if (val !== node.data.text) {
+      st.patchData([node.id], { text: val });
+    }
     onClose();
   };
 
@@ -538,6 +573,7 @@ function InlineTextEditor({
         ref={ref}
         className="inline-text-editor"
         value={text}
+        placeholder="Type text…"
         spellCheck={false}
         style={{
           ...textCss,
@@ -551,6 +587,11 @@ function InlineTextEditor({
             e.preventDefault();
             e.stopPropagation();
             committed.current = true;
+            if (!node.data.text) {
+              const st = useStudio.getState();
+              st.select([node.id]);
+              st.deleteSelection();
+            }
             onClose();
           } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();

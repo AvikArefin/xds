@@ -101,46 +101,33 @@ function AddMenu({ layer }: { layer: Layer }) {
 
   if (layer === "type") {
     const roles = Object.entries(project.brand.typography ?? {});
-    return (
-      <Menu
-        trigger={(toggle) => (
-          <button type="button" className="btn small block" disabled={readOnly} onClick={toggle}>
-            <Icon name="plus" size={12} /> New text…
+    if (!roles.length) {
+      return (
+        <div className="menu-note">
+          No type roles yet. Declare one in{" "}
+          <button type="button" className="link-btn" onClick={() => setMode("present")}>
+            Present → Brand → Typography
           </button>
-        )}
-      >
-        {(close) =>
-          roles.length ? (
-            roles.map(([name, role]) => (
-              <MenuItem
-                key={name}
-                hint={role.level}
-                onClick={() => {
-                  addText(name);
-                  close();
-                }}
-              >
-                {name}
-              </MenuItem>
-            ))
-          ) : (
-            <div className="menu-note">
-              No type roles yet. Declare one in{" "}
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => {
-                  setMode("present");
-                  close();
-                }}
-              >
-                Present → Brand → Typography
-              </button>
-              .
-            </div>
-          )
-        }
-      </Menu>
+          .
+        </div>
+      );
+    }
+    return (
+      <div className="add-text-roles" role="group" aria-label="Add text by role">
+        {roles.map(([name, role]) => (
+          <button
+            key={name}
+            type="button"
+            className="btn small add-role-btn"
+            disabled={readOnly}
+            title={`Add ${name} (${role.level}) — or press T to place on canvas`}
+            onClick={() => addText(name)}
+          >
+            <Icon name="plus" size={11} />
+            <span>{name}</span>
+          </button>
+        ))}
+      </div>
     );
   }
   if (layer === "image") {

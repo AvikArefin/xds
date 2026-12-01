@@ -10,6 +10,8 @@ export function StageToolbar() {
   const mode = useStudio((s) => s.mode);
   const snap = useStudio((s) => s.snap);
   const showGuides = useStudio((s) => s.showGuides);
+  const textTool = useStudio((s) => s.textTool);
+  const readOnly = useStudio((s) => s.readOnly);
   const st = useStudio.getState();
   const layers = [...layerOrder()].reverse() as Layer[]; // front → back
 
@@ -25,6 +27,14 @@ export function StageToolbar() {
           </button>
         ))}
       </div>
+      {!readOnly && (
+        <IconButton
+          icon="type"
+          title="Text tool (T): click or drag on the canvas to place text"
+          active={textTool}
+          onClick={() => st.setTextTool(!textTool)}
+        />
+      )}
       {mode !== "present" && mode !== "render" && (
         <>
           <IconButton icon="magnet" title="Snap (hold Alt to invert)" active={snap} onClick={st.toggleSnap} />

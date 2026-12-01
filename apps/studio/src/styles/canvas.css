@@ -542,3 +542,12 @@
   background: var(--accent);
   color: #fff;
 }
+.overlay.interact.tool-text {
+  cursor: text;
+}
+.create-text-preview {
+  position: absolute;
+  border: 1.5px dashed var(--accent);
+  background: rgba(76, 154, 255, 0.08);
+  pointer-events: none;
+}

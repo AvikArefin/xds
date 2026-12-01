@@ -93,7 +93,8 @@ export function useShortcuts() {
       }
       switch (e.key) {
         case "Escape":
-          st.clearSelection();
+          if (st.textTool) st.setTextTool(false);
+          else st.clearSelection();
           return;
         case "Delete":
         case "Backspace":
@@ -126,6 +127,9 @@ export function useShortcuts() {
       } else if (key === "g") {
         e.preventDefault();
         st.toggleGuides();
+      } else if (key === "t" && !e.shiftKey) {
+        e.preventDefault();
+        st.setTextTool(!st.textTool);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {

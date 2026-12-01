@@ -138,6 +138,12 @@ export interface StudioState {
   showGuides: boolean;
   /** Audit regions outlined on the canvas. A view setting: never saved, not in undo. */
   showAudit: boolean;
+  /** Node currently being edited inline on the canvas (view state, not saved). */
+  editingNodeId: string | null;
+  /** Text placement tool (`T`): click or drag on the canvas to place a text box and type. */
+  textTool: boolean;
+  /** Most recently added text role (used as fallback default for the text tool). */
+  lastTextRole: string | null;
   /** Layers hidden on the canvas while editing. A view setting: never saved, not in undo. */
   hiddenLayers: Layer[];
   inspectorTab: string;
@@ -251,6 +257,10 @@ export interface StudioActions {
   distribute(axis: "x" | "y", snapped: boolean): void;
 
   addText(role: string): void;
+  /** Place a text box at canvas px `(x, y)` (optional width `w`) and enter inline editing. */
+  addTextAt(x: number, y: number, w?: number, role?: string): void;
+  setEditingNodeId(id: string | null): void;
+  setTextTool(on: boolean): void;
   addImage(assetId: string, aspect?: number): void;
   /** A drawn ornament (ShapeData) on the 2D layer: a 6u square inside the margin, stroked 0.5u. */
   addShapeNode(shape: Shape): void;
@@ -325,6 +335,9 @@ const initial: StudioState = {
   snap: true,
   showGuides: false,
   showAudit: true,
+  editingNodeId: null,
+  textTool: false,
+  lastTextRole: null,
   hiddenLayers: [],
   inspectorTab: "",
   commandPaletteOpen: false,
@@ -709,11 +722,18 @@ export const useStudio = create<Studio>()(
         // ---- selection -------------------------------------------------------------------------
         setMode: (mode) => {
           if (mode === get().mode) return;
-          set({ mode, selectedIds: [] });
+          set({ mode, selectedIds: [], editingNodeId: null, textTool: mode === "type" ? get().textTool : false });
         },
         setActiveSlide: (id) => {
           if (id === get().activeSlideId) return;
-          set({ activeSlideId: id, selectedIds: [] });
+          set({ activeSlideId: id, selectedIds: [], editingNodeId: null });
+        },
+        setEditingNodeId: (editingNodeId) => set({ editingNodeId }),
+        setTextTool: (on) => {
+          const s = get();
+          if (on && !canEditDoc()) return;
+          if (on) set({ mode: "type", textTool: true, editingNodeId: null, selectedIds: [] });
+          else set({ textTool: false });
         },
         select: (ids, opts = {}) => {
           const s = get();
@@ -1097,7 +1117,50 @@ export const useStudio = create<Studio>()(
           const content = guide ? guide.content.x1 - guide.content.x0 : s.project.format.width * 0.8;
           const size = { w: content * (st.level === "body" || st.level === "caption" ? 0.7 : 1), h: Math.ceil(st.size * st.lineHeight * 1.15) };
           const r = addNode(s.project, s.activeSlideId, node, guide ?? undefined, size);
-          commit(r.project, { selectedIds: [r.id] });
+          commit(r.project, { selectedIds: [r.id], editingNodeId: r.id, lastTextRole: role, textTool: false });
+        },
+        addTextAt: (x, y, w, explicitRole) => {
+          const s = get();
+          if (!canEditDoc() || !s.project) return;
+          const roles = Object.entries(s.project.brand.typography ?? {});
+          if (!roles.length) {
+            notify("info", "Declare a type role in Present → Brand → Typography first.");
+            return;
+          }
+          const slide = getSlide(s.project, s.activeSlideId);
+          const existingLevels = new Set(
+            nodesOf(slide)
+              .filter((n): n is TypeNode => n.layer === "type")
+              .map((n) => s.project!.brand.typography?.[n.data.role]?.level),
+          );
+          const pickByLevel = (lvls: string[]) => roles.find(([, r]) => lvls.includes(r.level))?.[0];
+          const hasHeading = existingLevels.has("headline") || existingLevels.has("display");
+          const role =
+            explicitRole ??
+            (!hasHeading ? pickByLevel(["headline", "display"]) : pickByLevel(["subhead", "body"])) ??
+            (s.lastTextRole && s.project.brand.typography?.[s.lastTextRole] ? s.lastTextRole : undefined) ??
+            roles[0][0];
+          const { width: W, height: H } = s.project.format;
+          const probe: TypeNode = {
+            id: role || "text",
+            layer: "type",
+            box: { x: 0, y: 0, w: 10, h: 10 },
+            data: { text: "", role },
+          };
+          const st = typeStyle(s.project, probe, s.guide);
+          const mRight = s.guide?.margins.right ?? W * 0.06;
+          const contentW = s.guide ? s.guide.content.x1 - s.guide.content.x0 : W * 0.8;
+          const defaultW = Math.min(contentW * (st.level === "body" || st.level === "caption" ? 0.7 : 0.85), Math.max(120, W - mRight - x));
+          const boxW = Math.max(120, Math.min(W - 16, w && w >= 24 ? w : defaultW));
+          const boxH = Math.ceil(st.size * st.lineHeight * 1.15);
+          const clampedX = Math.max(0, Math.min(W - boxW, x));
+          const clampedY = Math.max(0, Math.min(H - boxH, y));
+          const node: TypeNode = {
+            ...probe,
+            box: pxRectToBox({ x: clampedX, y: clampedY, w: boxW, h: boxH }, W, H),
+          };
+          const r = addNode(s.project, s.activeSlideId, node);
+          commit(r.project, { mode: "type", selectedIds: [r.id], editingNodeId: r.id, lastTextRole: role, textTool: false });
         },
         addShapeNode: (shape) => {
           const s = get();

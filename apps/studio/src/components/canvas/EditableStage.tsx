@@ -34,7 +34,8 @@ export function EditableStage() {
   const setFitted = useStudio((s) => s.setFitted);
   const setInk = useStudio((s) => s.setInk);
   const [hoverFinding, setHoverFinding] = useState<Finding | null>(null);
-  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const editingNodeId = useStudio((s) => s.editingNodeId);
+  const setEditingNodeId = useStudio((s) => s.setEditingNodeId);
   const sceneUrl = useStudio((s) => s.scenes[s.activeSlideId]?.image?.url);
   const [status, setStatus] = useState<{ waiting: string[]; error: string | null }>({ waiting: [], error: null });
   const viewportRef = useRef<HTMLDivElement>(null);
