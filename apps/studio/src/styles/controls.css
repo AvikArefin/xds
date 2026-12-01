@@ -118,6 +118,22 @@
 .section {
   border-bottom: 1px solid var(--border);
 }
+.section-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.section-title {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .section-head {
   display: flex;
   align-items: center;
