@@ -133,6 +133,17 @@ def test_only_patterns_is_unresolved(blank):
     assert (blank / "project.json").read_text() == before
 
 
+def test_only_patterns_with_explicit_backdrop_migrates(blank):
+    """Setting project.backdrop by hand lets a pattern-only v3 project migrate cleanly."""
+    v3(blank, [{"id": "a", "nodes": [ground("a-bg", "stage", {"base": "moss"}), text("t1")]}],
+       {"stage": design("Stage", [("base", "color", "moss")])},
+       backdrop={"kind": "solid", "color": "night"})
+    doc, report = upgrade_raw(blank, 4)
+    assert not report.unresolved
+    assert doc["backdrop"] == {"kind": "solid", "color": "night"}
+    assert all(n["layer"] != "ground" for s in doc["slides"] for n in s["nodes"])
+
+
 @blender
 def test_v2_files_go_all_the_way(blank):
     """A v2 page color becomes a solid ground (m0003), the backdrop (m0004), and the world of the

@@ -169,11 +169,17 @@ def upgrade(doc: dict[str, Any], report: Any) -> dict[str, Any]:
                 lost.append(f"{sid} (no color found in design '{(back.get('data') or {}).get('design')}')")
 
     colors = [json.dumps(b, sort_keys=True) for b in per_slide.values() if b]
-    if not colors:
+    existing = doc.get("backdrop")
+    if colors:
+        common = json.loads(Counter(colors).most_common(1)[0][0])
+    elif (isinstance(existing, dict) and isinstance(existing.get("kind"), str)
+          and isinstance(existing.get("color"), str)
+          and (existing["color"] in tokens or _HEX.match(existing["color"]))):
+        common = dict(existing)
+    else:
         report.unresolve("backdrop", "no slide has a plain background (solid or sweep) with a color to carry "
                          "over as the backdrop; pattern backgrounds are removed, not converted; set `backdrop` (e.g. {\"kind\": \"solid\", \"color\": \"<token>\"}) in project.json")
         return doc
-    common = json.loads(Counter(colors).most_common(1)[0][0])
     doc["backdrop"] = dict(common)
     if project_shadow_off:
         doc["backdrop"]["shadow"] = False
